@@ -1,82 +1,62 @@
-import { GeminiProvider } from './model/gemini.provider';
-import { Message } from './types';
-import { InMemoryStore } from './memory/in-memory.store';
-import * as dotenv from 'dotenv';
-
-// 加载环境变量
-dotenv.config();
+import { DefaultToolRegistry } from './tool/registry';
+import { ToolExecutor } from './tool/executor';
+import { calculatorTool, getCurrentTimeTool, randomNumberTool } from './tool/builtin-tools';
 
 async function main() {
   console.log('====== Agent Runtime 开始测试 ======');
-  console.log('当前阶段：Memory Layer 结合真实的 Gemini 3 Flash 模型测试多轮对话');
-  
-  // 1. 实例化我们接入的真实大模型和内存记忆引擎
-  const provider = new GeminiProvider();
-  const memoryStore = new InMemoryStore();
-  const sessionId = 'session-agent-001';
+  console.log('当前阶段：Tool Layer 工具注册 → 参数校验 → 执行全链路\n');
 
-  console.log(`[Provider Info] 正在使用模型: ${provider.name}`);
-  console.log(`[Memory Info] 会话 ID: ${sessionId} 创建完成\n`);
+  // 1. 创建工具注册表，注册内置工具
+  const registry = new DefaultToolRegistry();
+  registry.registerTool(calculatorTool);
+  registry.registerTool(getCurrentTimeTool);
+  registry.registerTool(randomNumberTool);
 
-  // 2. 初始化一条系统提示词并录入记忆层
-  const systemPrompt: Message = { role: 'system', content: '你是一个聪明的记忆助理，时刻关注并利用之前的对话内容回答用户的问题。回答尽量简短精炼。' };
-  await memoryStore.addMessage(sessionId, systemPrompt);
+  console.log(`[Registry] 已注册 ${registry.getAllTools().length} 个工具:`);
+  registry.getAllTools().forEach(t => console.log(`  - ${t.name}: ${t.description}`));
+  console.log();
 
-  // ------------------------- 第一轮对话 -------------------------
-  const userMessage1: Message = { role: 'user', content: '你好，我的名字是亚历山大。' };
-  
-  // 将用户的第一句话先存入记忆层
-  await memoryStore.addMessage(sessionId, userMessage1);
-  
-  // 从记忆引擎里把至今为止的历史获取出来，送给大模型
-  const chatHistory1 = await memoryStore.getMessages(sessionId);
-  
-  console.log(`[User 1]: ${userMessage1.content}`);
-  console.log(`[System] ${provider.name} 正在思考...\n`);
-  
-  const response1 = await provider.generate({
-    model: 'gemini-3-flash-preview',
-    messages: chatHistory1, // 将含有系统提示词和第一句话的记忆完整传进去
-  });
-  
-  // 模型生成的响应也必须同步持久化到记忆里，这样大模型下次才“知道”自己说过什么
-  await memoryStore.addMessage(sessionId, response1.message, { tokens: response1.usage?.totalTokens });
-  console.log(`[Assistant 1]: ${response1.message.content}\n`);
+  // 2. 查看生成给大模型的 JSON Schema（这就是大模型"看到"的工具描述）
+  console.log('[Schema] 发送给大模型的工具定义:');
+  console.log(JSON.stringify(registry.toModelToolSchemas(), null, 2));
+  console.log();
 
+  // 3. 创建工具执行器
+  const executor = new ToolExecutor(registry);
 
-  // ------------------------- 第二轮对话 -------------------------
-  const userMessage2: Message = { role: 'user', content: '那么，我还记得我叫什么名字吗？' };
-  
-  // 将用户的第二句话存入记忆层
-  await memoryStore.addMessage(sessionId, userMessage2);
-  
-  // 此时从记忆引擎里获取出来的，应该是:
-  // System Prompt + 用户1 + 模型1 + 用户2 的完整上下文！
-  const chatHistory2 = await memoryStore.getMessages(sessionId);
-  
-  console.log(`[User 2]: ${userMessage2.content}`);
-  console.log(`[System] ${provider.name} 正在思考...\n`);
-  
-  const response2 = await provider.generate({
-    model: 'gemini-3-flash-preview',
-    messages: chatHistory2, // 包含多轮上下文！
-  });
-  
-  // 同样地记录进大模型的回答记忆里
-  await memoryStore.addMessage(sessionId, response2.message);
-  console.log(`[Assistant 2]: ${response2.message.content}\n`);
+  // ---- 模拟大模型吐出的 tool_call，测试执行 ----
 
+  // 测试 1: 正常的计算器调用
+  console.log('--- 测试 1: 计算器 (正常调用) ---');
+  const r1 = await executor.execute('calculator', '{"expression": "2 + 3 * 4"}');
+  console.log(`  结果: ${JSON.stringify(r1)}\n`);
 
-  // 3. 验证记忆引擎的持久化能力
-  console.log('====== 验证持久化上下文内容 ======');
-  const allSavedMessages = await memoryStore.getMessages(sessionId);
-  
-  console.log(`当前存储中共 ${allSavedMessages.length} 条记忆：`);
-  allSavedMessages.forEach((msg, idx) => {
-    // 因为这是我们自定义的 MemoryMessage 类型，所以有 id 和 createdAt 属性
-    console.log(` [${idx}] ID: ${msg.id.split('-')[0]}... | Role: ${msg.role.padEnd(9)} | Content: ${msg.content.substring(0, 20).replace(/\n/g, ' ')}...`);
-  });
+  // 测试 2: 获取当前时间
+  console.log('--- 测试 2: 获取当前时间 ---');
+  const r2 = await executor.execute('get_current_time', '{}');
+  console.log(`  结果: ${JSON.stringify(r2)}\n`);
 
+  // 测试 3: 随机数
+  console.log('--- 测试 3: 随机数 ---');
+  const r3 = await executor.execute('random_number', '{"min": 1, "max": 100}');
+  console.log(`  结果: ${JSON.stringify(r3)}\n`);
+
+  // 测试 4: 参数校验失败（大模型幻觉：传了错误类型的参数）
+  console.log('--- 测试 4: 参数校验失败 (模拟大模型幻觉) ---');
+  const r4 = await executor.execute('random_number', '{"min": "abc", "max": 100}');
+  console.log(`  结果: ${JSON.stringify(r4)}\n`);
+
+  // 测试 5: 调用不存在的工具
+  console.log('--- 测试 5: 工具不存在 ---');
+  const r5 = await executor.execute('send_email', '{"to": "test@test.com"}');
+  console.log(`  结果: ${JSON.stringify(r5)}\n`);
+
+  // 测试 6: 非法 JSON
+  console.log('--- 测试 6: 非法 JSON 参数 ---');
+  const r6 = await executor.execute('calculator', 'not a json');
+  console.log(`  结果: ${JSON.stringify(r6)}\n`);
+
+  console.log('====== Tool Layer 测试完成 ======');
 }
 
 main().catch(console.error);
