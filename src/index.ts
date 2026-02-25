@@ -1,62 +1,72 @@
+import { MockProvider } from './model/mock.provider';
+import { InMemoryStore } from './memory/in-memory.store';
 import { DefaultToolRegistry } from './tool/registry';
 import { ToolExecutor } from './tool/executor';
-import { calculatorTool, getCurrentTimeTool, randomNumberTool } from './tool/builtin-tools';
+import { AgentExecutor } from './execution/agent-executor';
+import { calculatorTool, getCurrentTimeTool } from './tool/builtin-tools';
 
 async function main() {
   console.log('====== Agent Runtime 开始测试 ======');
-  console.log('当前阶段：Tool Layer 工具注册 → 参数校验 → 执行全链路\n');
+  console.log('当前阶段：Execution Core — 完整 ReAct 循环端到端验证\n');
 
-  // 1. 创建工具注册表，注册内置工具
+  // 1. 初始化所有基石模块
+  const model = new MockProvider();
+  const memory = new InMemoryStore();
   const registry = new DefaultToolRegistry();
-  registry.registerTool(calculatorTool);
-  registry.registerTool(getCurrentTimeTool);
-  registry.registerTool(randomNumberTool);
-
-  console.log(`[Registry] 已注册 ${registry.getAllTools().length} 个工具:`);
-  registry.getAllTools().forEach(t => console.log(`  - ${t.name}: ${t.description}`));
-  console.log();
-
-  // 2. 查看生成给大模型的 JSON Schema（这就是大模型"看到"的工具描述）
-  console.log('[Schema] 发送给大模型的工具定义:');
-  console.log(JSON.stringify(registry.toModelToolSchemas(), null, 2));
-  console.log();
-
-  // 3. 创建工具执行器
   const executor = new ToolExecutor(registry);
 
-  // ---- 模拟大模型吐出的 tool_call，测试执行 ----
+  // 注册工具
+  registry.registerTool(calculatorTool);
+  registry.registerTool(getCurrentTimeTool);
 
-  // 测试 1: 正常的计算器调用
-  console.log('--- 测试 1: 计算器 (正常调用) ---');
-  const r1 = await executor.execute('calculator', '{"expression": "2 + 3 * 4"}');
-  console.log(`  结果: ${JSON.stringify(r1)}\n`);
+  // 2. 配置 MockProvider 模拟 ReAct 行为:
+  //    第一次调用: 模型决定调用计算器工具
+  //    第二次调用: 模型根据工具结果生成最终回答
+  model.presetToolCalls = [
+    [{
+      id: 'call_001',
+      type: 'function',
+      function: {
+        name: 'calculator',
+        arguments: '{"expression": "15 * 7 + 23"}',
+      }
+    }]
+  ];
+  model.presetResponses = [
+    '根据计算器工具的结果，15 × 7 + 23 = 128。所以答案是 128！'
+  ];
 
-  // 测试 2: 获取当前时间
-  console.log('--- 测试 2: 获取当前时间 ---');
-  const r2 = await executor.execute('get_current_time', '{}');
-  console.log(`  结果: ${JSON.stringify(r2)}\n`);
+  // 3. 创建 AgentExecutor 并运行
+  const agent = new AgentExecutor(model, memory, registry, executor, {
+    maxSteps: 10,
+    systemPrompt: '你是一个智能助手，遇到数学计算请使用 calculator 工具，不要自己算。',
+  });
 
-  // 测试 3: 随机数
-  console.log('--- 测试 3: 随机数 ---');
-  const r3 = await executor.execute('random_number', '{"min": 1, "max": 100}');
-  console.log(`  结果: ${JSON.stringify(r3)}\n`);
+  console.log('[用户]: 请帮我算一下 15 乘以 7 再加 23 等于多少？\n');
+  console.log('--- Agent ReAct 循环开始 ---');
+  
+  const result = await agent.run('session-001', '请帮我算一下 15 乘以 7 再加 23 等于多少？');
 
-  // 测试 4: 参数校验失败（大模型幻觉：传了错误类型的参数）
-  console.log('--- 测试 4: 参数校验失败 (模拟大模型幻觉) ---');
-  const r4 = await executor.execute('random_number', '{"min": "abc", "max": 100}');
-  console.log(`  结果: ${JSON.stringify(r4)}\n`);
+  console.log('\n--- Agent ReAct 循环结束 ---\n');
 
-  // 测试 5: 调用不存在的工具
-  console.log('--- 测试 5: 工具不存在 ---');
-  const r5 = await executor.execute('send_email', '{"to": "test@test.com"}');
-  console.log(`  结果: ${JSON.stringify(r5)}\n`);
+  // 4. 打印执行报告
+  console.log('====== 执行报告 ======');
+  console.log(`最终状态: ${result.finalState}`);
+  console.log(`总步数:   ${result.totalSteps}`);
+  console.log(`总 Token: ${result.totalTokens}`);
+  console.log(`总耗时:   ${result.totalDurationMs}ms`);
+  console.log(`\n最终回答: ${result.finalAnswer}`);
 
-  // 测试 6: 非法 JSON
-  console.log('--- 测试 6: 非法 JSON 参数 ---');
-  const r6 = await executor.execute('calculator', 'not a json');
-  console.log(`  结果: ${JSON.stringify(r6)}\n`);
+  console.log('\n--- 状态转移轨迹 ---');
+  result.steps.forEach((step, i) => {
+    if (step.toolCall) {
+      console.log(`  Step ${i}: [${step.state}] 调用 ${step.toolCall.name}(${step.toolCall.arguments}) → ${JSON.stringify(step.toolCall.result)} (${step.durationMs}ms)`);
+    } else {
+      console.log(`  Step ${i}: [${step.state}] 模型回答: "${step.modelResponse?.substring(0, 40)}..." (${step.durationMs}ms)`);
+    }
+  });
 
-  console.log('====== Tool Layer 测试完成 ======');
+  console.log('\n====== Execution Core 测试完成 ======');
 }
 
 main().catch(console.error);
