@@ -1,6 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import { Message } from '../model/types';
-import { MemoryStore, SessionContext, MemoryMessage } from './types';
+import { Message, MemoryStore, SessionContext, MemoryMessage } from '../types';
 
 /**
  * 本地内存版记忆存储引擎，主要用于单机、无持久化场景。

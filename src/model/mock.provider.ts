@@ -4,7 +4,7 @@ import {
   ModelResponse, 
   Message,
   ToolCall
-} from './types';
+} from '../types';
 
 /**
  * 模拟的大模型提供商，用于本地快速测试和开发 Agent Runtime 核心逻辑。

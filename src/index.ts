@@ -1,19 +1,17 @@
-import { MockProvider } from './model/mock.provider';
-import { ModelRequestOptions, Message } from './model/types';
+import { GeminiProvider } from './model/gemini.provider';
+import { Message } from './types';
 import { InMemoryStore } from './memory/in-memory.store';
+import * as dotenv from 'dotenv';
+
+// 加载环境变量
+dotenv.config();
 
 async function main() {
   console.log('====== Agent Runtime 开始测试 ======');
-  console.log('当前阶段：Memory Layer 内存模块集成与验证');
+  console.log('当前阶段：Memory Layer 结合真实的 Gemini 3 Flash 模型测试多轮对话');
   
-  // 1. 初始化底层的基石模块
-  const provider = new MockProvider();
-  provider.presetResponses = [
-    '这是对用户第一句话的响应。我记住了你的名字，你叫亚历山大。',
-    '刚才你说你叫亚历山大，这第二句话我已经从我的记忆中调取出来了。'
-  ];
-  
-  // 我们实例化刚刚写好的内存记忆引擎
+  // 1. 实例化我们接入的真实大模型和内存记忆引擎
+  const provider = new GeminiProvider();
   const memoryStore = new InMemoryStore();
   const sessionId = 'session-agent-001';
 
@@ -21,7 +19,7 @@ async function main() {
   console.log(`[Memory Info] 会话 ID: ${sessionId} 创建完成\n`);
 
   // 2. 初始化一条系统提示词并录入记忆层
-  const systemPrompt: Message = { role: 'system', content: '你是一个聪明的记忆助理，时刻关注之前的对话内容。' };
+  const systemPrompt: Message = { role: 'system', content: '你是一个聪明的记忆助理，时刻关注并利用之前的对话内容回答用户的问题。回答尽量简短精炼。' };
   await memoryStore.addMessage(sessionId, systemPrompt);
 
   // ------------------------- 第一轮对话 -------------------------
@@ -34,9 +32,10 @@ async function main() {
   const chatHistory1 = await memoryStore.getMessages(sessionId);
   
   console.log(`[User 1]: ${userMessage1.content}`);
+  console.log(`[System] ${provider.name} 正在思考...\n`);
   
   const response1 = await provider.generate({
-    model: 'mock-model',
+    model: 'gemini-3-flash-preview',
     messages: chatHistory1, // 将含有系统提示词和第一句话的记忆完整传进去
   });
   
@@ -56,9 +55,10 @@ async function main() {
   const chatHistory2 = await memoryStore.getMessages(sessionId);
   
   console.log(`[User 2]: ${userMessage2.content}`);
+  console.log(`[System] ${provider.name} 正在思考...\n`);
   
   const response2 = await provider.generate({
-    model: 'mock-model',
+    model: 'gemini-3-flash-preview',
     messages: chatHistory2, // 包含多轮上下文！
   });
   
@@ -74,7 +74,7 @@ async function main() {
   console.log(`当前存储中共 ${allSavedMessages.length} 条记忆：`);
   allSavedMessages.forEach((msg, idx) => {
     // 因为这是我们自定义的 MemoryMessage 类型，所以有 id 和 createdAt 属性
-    console.log(` [${idx}] ID: ${msg.id.split('-')[0]}... | Role: ${msg.role.padEnd(9)} | Content: ${msg.content.substring(0, 20)}...`);
+    console.log(` [${idx}] ID: ${msg.id.split('-')[0]}... | Role: ${msg.role.padEnd(9)} | Content: ${msg.content.substring(0, 20).replace(/\n/g, ' ')}...`);
   });
 
 }

@@ -4,7 +4,7 @@ import {
   ModelRequestOptions, 
   ModelResponse, 
   Message 
-} from './types';
+} from '../types';
 
 /**
  * 真实的 Gemini 提供商，接入 Google 官方最新 @google/genai SDK
