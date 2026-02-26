@@ -1,5 +1,5 @@
 import { Tool, ToolRegistry as IToolRegistry } from '../types';
-import { zodToToolSchema } from './schema-converter';
+import { zodToToolSchema, zodToGeminiFunctionDeclarations } from './schema-converter';
 
 /**
  * 工具注册表（Class — 有可变状态 tools Map）
@@ -27,10 +27,13 @@ export class DefaultToolRegistry implements IToolRegistry {
     return this.tools.has(name);
   }
 
-  /**
-   * 将所有已注册工具转换为大模型所需的 JSON Schema 格式
-   */
+  /** OpenAI 风格的工具 Schema */
   toModelToolSchemas(): any[] {
     return this.getAllTools().map(tool => zodToToolSchema(tool));
+  }
+
+  /** Gemini 原生的 functionDeclarations 格式 */
+  toGeminiTools(): any[] {
+    return [zodToGeminiFunctionDeclarations(this.getAllTools())];
   }
 }

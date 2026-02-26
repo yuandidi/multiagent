@@ -24,6 +24,7 @@ async function main() {
 │    GET  /api/tools               工具列表    │
 │    GET  /api/metrics             运行指标    │
 │    GET  /api/logs                结构化日志  │
+│    POST /api/dag/run             DAG 执行    │
 │    GET  /api/events              SSE 事件流  │
 └─────────────────────────────────────────────┘
 `);

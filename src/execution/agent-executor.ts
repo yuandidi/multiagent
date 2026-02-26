@@ -113,7 +113,7 @@ export class AgentExecutor {
     const modelResponse = await this.model.generate({
       model: 'gemini-3-flash-preview',
       messages,
-      tools: this.toolRegistry.toModelToolSchemas(),
+      tools: this.toolRegistry.toGeminiTools(),
     });
 
     if (modelResponse.usage) {
@@ -149,7 +149,7 @@ export class AgentExecutor {
     const stream = this.model.generateStream!({
       model: 'gemini-3-flash-preview',
       messages,
-      tools: this.toolRegistry.toModelToolSchemas(),
+      tools: this.toolRegistry.toGeminiTools(),
     });
 
     let fullContent = '';

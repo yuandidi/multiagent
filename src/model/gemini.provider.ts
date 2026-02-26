@@ -4,11 +4,19 @@ import {
   ModelRequestOptions, 
   ModelResponse, 
   Message,
+  ToolCall,
+  TokenUsage,
   ModelStreamChunk
 } from '../types';
 
 /**
  * 真实的 Gemini 提供商，接入 Google 官方最新 @google/genai SDK
+ * 
+ * 完整支持：
+ *   - 纯文本对话
+ *   - Function Calling（工具调用）
+ *   - 流式输出
+ *   - 多轮工具调用上下文
  */
 export class GeminiProvider implements ModelProvider {
   public readonly name = 'gemini';
@@ -19,70 +27,50 @@ export class GeminiProvider implements ModelProvider {
     if (!key) {
       throw new Error('缺少 GEMINI_API_KEY，请在环境变量或构造函数中提供。');
     }
-    // 使用最新版的 SDK 进行初始化
     this.ai = new GoogleGenAI({ apiKey: key });
   }
 
-  /**
-   * 将我们统一的 Message 转换为 Gemini 最新 SDK 需要的 contents 数组格式
-   */
-  private convertToGeminiFormat(messages: Message[]): any[] {
-    const contents: any[] = [];
-    
-    for (const msg of messages) {
-      if (msg.role === 'system') {
-        // System Prompt 在新版 SDK 中放入了 config 中
-        continue; 
-      }
-      
-      const role = msg.role === 'assistant' ? 'model' : 'user';
-      contents.push({ role, parts: [{ text: msg.content }] });
-    }
-    
-    return contents;
-  }
-
   async generate(options: ModelRequestOptions): Promise<ModelResponse> {
-    // 默认使用 gemini-3-flash-preview
     const modelName = options.model || 'gemini-3-flash-preview';
-    
-    // 提取系统提示词
     const systemInstructionMsg = options.messages.find(m => m.role === 'system');
     const systemInstruction = systemInstructionMsg ? systemInstructionMsg.content : undefined;
-
-    // 转换历史消息格式
-    const contents = this.convertToGeminiFormat(options.messages);
+    const contents = this.convertToGeminiContents(options.messages);
 
     try {
-      // 使用最新的 API 结构
       const response = await this.ai.models.generateContent({
         model: modelName,
         contents,
         config: {
-          systemInstruction: systemInstruction,
+          systemInstruction,
           temperature: options.temperature,
           maxOutputTokens: options.maxTokens,
           stopSequences: options.stop,
+          tools: options.tools,
         }
       });
-      
-      // 新版 SDK 直接从 response.text 获取回复
-      const text = response.text;
 
-      // 获取 Token 的使用统计
-      const usageMetadata = response.usageMetadata;
-      const usage = usageMetadata ? {
-        promptTokens: usageMetadata.promptTokenCount || 0,
-        completionTokens: usageMetadata.candidatesTokenCount || 0,
-        totalTokens: usageMetadata.totalTokenCount || 0
-      } : undefined;
+      const usage = this.extractUsage(response.usageMetadata);
+
+      // 优先检查是否有 function call
+      if (response.functionCalls && response.functionCalls.length > 0) {
+        const toolCalls: ToolCall[] = response.functionCalls.map((fc: any, i: number) => ({
+          id: `call_${Date.now()}_${i}`,
+          type: 'function' as const,
+          function: {
+            name: fc.name,
+            arguments: JSON.stringify(fc.args || {}),
+          },
+        }));
+
+        return {
+          message: { role: 'assistant', content: '', toolCalls },
+          usage,
+        };
+      }
 
       return {
-        message: {
-          role: 'assistant',
-          content: text || ''
-        },
-        usage
+        message: { role: 'assistant', content: response.text || '' },
+        usage,
       };
     } catch (error: any) {
       console.error('[GeminiProvider] 模型调用失败:', error.message);
@@ -94,38 +82,103 @@ export class GeminiProvider implements ModelProvider {
     const modelName = options.model || 'gemini-3-flash-preview';
     const systemInstructionMsg = options.messages.find(m => m.role === 'system');
     const systemInstruction = systemInstructionMsg ? systemInstructionMsg.content : undefined;
-    const contents = this.convertToGeminiFormat(options.messages);
+    const contents = this.convertToGeminiContents(options.messages);
 
     try {
-      const responseStream = await this.ai.models.generateContentStream({
+      const stream = await this.ai.models.generateContentStream({
         model: modelName,
         contents,
         config: {
-          systemInstruction: systemInstruction,
+          systemInstruction,
           temperature: options.temperature,
           maxOutputTokens: options.maxTokens,
           stopSequences: options.stop,
+          tools: options.tools,
         }
       });
 
-      for await (const chunk of responseStream) {
-        // 获取 Token 的使用统计 (通常只在最后一个 chunk 中存在)
-        const usageMetadata = chunk.usageMetadata;
-        const usage = usageMetadata ? {
-          promptTokens: usageMetadata.promptTokenCount || 0,
-          completionTokens: usageMetadata.candidatesTokenCount || 0,
-          totalTokens: usageMetadata.totalTokenCount || 0
-        } : undefined;
+      for await (const chunk of stream) {
+        const usage = this.extractUsage(chunk.usageMetadata);
 
-        yield {
-          content: chunk.text || '',
-          isFinished: false, // 简化处理，由调用方判断迭代结束
-          usage
-        };
+        // 流式模式下也可能收到 function call
+        if (chunk.functionCalls && chunk.functionCalls.length > 0) {
+          const toolCalls: ToolCall[] = chunk.functionCalls.map((fc: any, i: number) => ({
+            id: `call_${Date.now()}_${i}`,
+            type: 'function' as const,
+            function: {
+              name: fc.name,
+              arguments: JSON.stringify(fc.args || {}),
+            },
+          }));
+          yield { content: '', toolCalls, isFinished: true, usage };
+          return;
+        }
+
+        yield { content: chunk.text || '', isFinished: false, usage };
       }
     } catch (error: any) {
       console.error('[GeminiProvider] 模型流式调用失败:', error.message);
       throw error;
     }
+  }
+
+  /**
+   * 将统一的 Message[] 转换为 Gemini SDK 的 contents 格式
+   * 
+   * 关键处理：
+   *   - system → 跳过（放 config.systemInstruction）
+   *   - assistant + toolCalls → model 角色 + functionCall parts
+   *   - tool → user 角色 + functionResponse parts
+   *   - user/assistant → 普通 text parts
+   */
+  private convertToGeminiContents(messages: Message[]): any[] {
+    const contents: any[] = [];
+
+    for (const msg of messages) {
+      if (msg.role === 'system') continue;
+
+      if (msg.role === 'assistant' && msg.toolCalls && msg.toolCalls.length > 0) {
+        contents.push({
+          role: 'model',
+          parts: msg.toolCalls.map(tc => ({
+            functionCall: {
+              name: tc.function.name,
+              args: JSON.parse(tc.function.arguments),
+            },
+          })),
+        });
+        continue;
+      }
+
+      if (msg.role === 'tool') {
+        let responseData: any;
+        try { responseData = JSON.parse(msg.content); } catch { responseData = { result: msg.content }; }
+
+        contents.push({
+          role: 'user',
+          parts: [{
+            functionResponse: {
+              name: msg.name || 'unknown',
+              response: responseData,
+            },
+          }],
+        });
+        continue;
+      }
+
+      const role = msg.role === 'assistant' ? 'model' : 'user';
+      contents.push({ role, parts: [{ text: msg.content }] });
+    }
+
+    return contents;
+  }
+
+  private extractUsage(usageMetadata: any): TokenUsage | undefined {
+    if (!usageMetadata) return undefined;
+    return {
+      promptTokens: usageMetadata.promptTokenCount || 0,
+      completionTokens: usageMetadata.candidatesTokenCount || 0,
+      totalTokens: usageMetadata.totalTokenCount || 0,
+    };
   }
 }
