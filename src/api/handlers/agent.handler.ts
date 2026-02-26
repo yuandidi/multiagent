@@ -33,6 +33,7 @@ export function createAgentHandlers(container: Container) {
         steps: result.totalSteps,
         tokens: result.totalTokens,
         durationMs: result.totalDurationMs,
+        stepsDetail: result.steps,
       });
     },
 

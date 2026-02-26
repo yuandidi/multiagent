@@ -17,6 +17,7 @@ interface Route {
   pattern: RegExp;
   paramNames: string[];
   handler: RouteHandler;
+  skipMiddleware?: boolean;
 }
 
 /**
@@ -31,24 +32,23 @@ export class Router {
     this.middlewares.push(middleware);
   }
 
-  get(path: string, handler: RouteHandler): void {
-    this.addRoute('GET', path, handler);
+  get(path: string, handler: RouteHandler, options?: { skipMiddleware?: boolean }): void {
+    this.addRoute('GET', path, handler, options?.skipMiddleware);
   }
 
-  post(path: string, handler: RouteHandler): void {
-    this.addRoute('POST', path, handler);
+  post(path: string, handler: RouteHandler, options?: { skipMiddleware?: boolean }): void {
+    this.addRoute('POST', path, handler, options?.skipMiddleware);
   }
 
-  private addRoute(method: HttpMethod, path: string, handler: RouteHandler): void {
+  private addRoute(method: HttpMethod, path: string, handler: RouteHandler, skipMiddleware?: boolean): void {
     const paramNames: string[] = [];
-    // 将 /api/sessions/:id 转换为正则表达式
     const pattern = new RegExp(
       '^' + path.replace(/:(\w+)/g, (_, name) => {
         paramNames.push(name);
         return '([^/]+)';
       }) + '$'
     );
-    this.routes.push({ method, pattern, paramNames, handler });
+    this.routes.push({ method, pattern, paramNames, handler, skipMiddleware });
   }
 
   /**
@@ -86,9 +86,12 @@ export class Router {
         const body = await this.parseBody(req);
         const ctx: RouteContext = { req, res, params, body };
 
-        // 执行中间件链 + 路由处理器
         const handler = matched.handler;
-        await this.runMiddlewareChain(ctx, this.middlewares, handler);
+        if (matched.skipMiddleware) {
+          await handler(ctx);
+        } else {
+          await this.runMiddlewareChain(ctx, this.middlewares, handler);
+        }
 
       } catch (error: any) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
