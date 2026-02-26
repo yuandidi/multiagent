@@ -9,7 +9,7 @@ import {
 } from '../types';
 import { StateMachine } from './state-machine';
 import { DefaultToolRegistry } from '../tool/registry';
-import { ToolExecutor } from '../tool/executor';
+import { createToolExecutor } from '../tool/executor';
 import { InMemoryStore } from '../memory/in-memory.store';
 
 /**
@@ -34,7 +34,7 @@ export class AgentExecutor {
     private model: ModelProvider,
     private memory: InMemoryStore,
     private toolRegistry: DefaultToolRegistry,
-    private toolExecutor: ToolExecutor,
+    private toolExecutor: ReturnType<typeof createToolExecutor>,
     private config: AgentExecutorConfig,
   ) {}
 

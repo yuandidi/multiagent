@@ -1,8 +1,9 @@
 import { Tool, ToolRegistry as IToolRegistry } from '../types';
+import { zodToToolSchema } from './schema-converter';
 
 /**
- * 工具注册表的默认实现
- * 所有工具在 Agent 启动时注册到这里，执行器通过名称查找并调用
+ * 工具注册表（Class — 有可变状态 tools Map）
+ * 职责单一：工具的注册和查找
  */
 export class DefaultToolRegistry implements IToolRegistry {
   private tools = new Map<string, Tool>();
@@ -28,54 +29,8 @@ export class DefaultToolRegistry implements IToolRegistry {
 
   /**
    * 将所有已注册工具转换为大模型所需的 JSON Schema 格式
-   * 这个方法会在构建模型请求时被调用
    */
   toModelToolSchemas(): any[] {
-    return this.getAllTools().map(tool => ({
-      type: 'function',
-      function: {
-        name: tool.name,
-        description: tool.description,
-        // Zod 的 .describe() 和形状信息可以在未来用 zod-to-json-schema 转换
-        // 这里我们先用一个简化版本
-        parameters: this.zodToSimpleSchema(tool.parameters),
-      }
-    }));
-  }
-
-  /**
-   * 简易的 Zod → JSON Schema 转换
-   * 生产环境建议使用 zod-to-json-schema 库
-   */
-  private zodToSimpleSchema(schema: any): Record<string, any> {
-    if (schema._def?.typeName === 'ZodObject') {
-      const shape = schema.shape;
-      const properties: Record<string, any> = {};
-      const required: string[] = [];
-
-      for (const [key, value] of Object.entries(shape) as any[]) {
-        properties[key] = {
-          type: this.getZodPrimitiveType(value),
-          description: value._def?.description || '',
-        };
-        if (!value.isOptional()) {
-          required.push(key);
-        }
-      }
-
-      return { type: 'object', properties, required };
-    }
-    return { type: 'object', properties: {} };
-  }
-
-  private getZodPrimitiveType(schema: any): string {
-    const typeName = schema._def?.typeName;
-    const typeMap: Record<string, string> = {
-      ZodString: 'string',
-      ZodNumber: 'number',
-      ZodBoolean: 'boolean',
-      ZodArray: 'array',
-    };
-    return typeMap[typeName] || 'string';
+    return this.getAllTools().map(tool => zodToToolSchema(tool));
   }
 }
