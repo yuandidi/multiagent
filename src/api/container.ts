@@ -1,4 +1,4 @@
-import { Permission } from '../types';
+import { Permission, LogLevel, ModelProvider } from '../types';
 import { MockProvider } from '../model/mock.provider';
 import { InMemoryStore } from '../memory/in-memory.store';
 import { DefaultToolRegistry } from '../tool/registry';
@@ -8,26 +8,45 @@ import { APIKeyManager } from '../control/api-key-manager';
 import { RateLimiter } from '../control/rate-limiter';
 import { BudgetController } from '../control/budget-controller';
 import { createRequestGate } from '../control/request-gate';
+import { EventBus } from '../event-bus';
+import { Logger } from '../observability/logger';
+import { ExecutionTracer } from '../observability/tracer';
+import { CostAnalyzer } from '../observability/cost-analyzer';
+import { connectLogger, connectTracer, connectCostAnalyzer } from '../observability/subscribers';
 
-/**
- * 依赖注入容器
- * 职责单一：创建和装配所有模块实例，提供给上层使用
- */
 export interface Container {
-  model: MockProvider;
+  model: ModelProvider;
   memory: InMemoryStore;
   toolRegistry: DefaultToolRegistry;
   toolExecutor: ReturnType<typeof createToolExecutor>;
   gate: ReturnType<typeof createRequestGate>;
+  eventBus: EventBus;
+  logger: Logger;
+  tracer: ExecutionTracer;
+  costAnalyzer: CostAnalyzer;
 }
 
-export function createContainer(): Container {
-  // 模型层
-  const model = new MockProvider();
-  model.presetToolCalls = [
-    [{ id: 'call_001', type: 'function', function: { name: 'calculator', arguments: '{"expression": "42 * 3"}' } }]
-  ];
-  model.presetResponses = ['根据计算器，42 × 3 = 126。'];
+export interface ContainerOptions {
+  modelProvider?: ModelProvider;
+  logLevel?: LogLevel;
+}
+
+export function createContainer(options: ContainerOptions = {}): Container {
+  // 事件总线 — 系统的神经中枢
+  const eventBus = new EventBus();
+
+  // 观测层
+  const logger = new Logger(options.logLevel ?? LogLevel.DEBUG);
+  const tracer = new ExecutionTracer();
+  const costAnalyzer = new CostAnalyzer();
+
+  // 把观察者接入事件总线
+  connectLogger(eventBus, logger);
+  connectTracer(eventBus, tracer);
+  connectCostAnalyzer(eventBus, costAnalyzer);
+
+  // 模型层（可通过选项注入真实 Provider）
+  const model: ModelProvider = options.modelProvider ?? createDefaultMockProvider();
 
   // 记忆层
   const memory = new InMemoryStore();
@@ -45,7 +64,6 @@ export function createContainer(): Container {
   const budgetController = new BudgetController();
   const gate = createRequestGate(keyManager, rateLimiter, budgetController);
 
-  // 注册默认测试 Key
   keyManager.register({
     key: 'test-key-001', userId: 'dev',
     permissions: [Permission.MODEL_ACCESS, Permission.TOOL_ACCESS, Permission.DAG_ACCESS],
@@ -55,5 +73,14 @@ export function createContainer(): Container {
   rateLimiter.init('dev', 60);
   budgetController.init('dev', 10);
 
-  return { model, memory, toolRegistry, toolExecutor, gate };
+  return { model, memory, toolRegistry, toolExecutor, gate, eventBus, logger, tracer, costAnalyzer };
+}
+
+function createDefaultMockProvider(): MockProvider {
+  const mock = new MockProvider();
+  mock.presetToolCalls = [
+    [{ id: 'call_001', type: 'function', function: { name: 'calculator', arguments: '{"expression": "42 * 3"}' } }]
+  ];
+  mock.presetResponses = ['根据计算器，42 × 3 = 126。'];
+  return mock;
 }

@@ -6,6 +6,7 @@ export interface RouteContext {
   req: http.IncomingMessage;
   res: http.ServerResponse;
   params: Record<string, string>;
+  query: Record<string, string>;
   body: any;
 }
 
@@ -82,9 +83,13 @@ export class Router {
           return;
         }
 
+        // 解析 query string
+        const query: Record<string, string> = {};
+        url.searchParams.forEach((value, key) => { query[key] = value; });
+
         // 解析请求体
         const body = await this.parseBody(req);
-        const ctx: RouteContext = { req, res, params, body };
+        const ctx: RouteContext = { req, res, params, query, body };
 
         const handler = matched.handler;
         if (matched.skipMiddleware) {

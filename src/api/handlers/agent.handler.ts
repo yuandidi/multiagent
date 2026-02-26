@@ -7,7 +7,7 @@ import { Container } from '../container';
  * 通过闭包注入依赖，处理器本身只关心请求/响应
  */
 export function createAgentHandlers(container: Container) {
-  const { model, memory, toolRegistry, toolExecutor } = container;
+  const { model, memory, toolRegistry, toolExecutor, eventBus } = container;
 
   return {
     /** POST /api/agent/run — 执行 Agent */
@@ -22,7 +22,7 @@ export function createAgentHandlers(container: Container) {
       const agent = new AgentExecutor(model, memory, toolRegistry, toolExecutor, {
         maxSteps: maxSteps || 10,
         systemPrompt: systemPrompt || '你是一个智能助手。遇到数学计算请使用 calculator 工具。',
-      });
+      }, eventBus);
 
       const result = await agent.run(sessionId, message);
 

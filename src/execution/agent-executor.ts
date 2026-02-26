@@ -1,6 +1,5 @@
 import { 
   ModelProvider, 
-  Message,
   AgentState, 
   AgentExecutorConfig, 
   ExecutionStep, 
@@ -11,23 +10,18 @@ import { StateMachine } from './state-machine';
 import { DefaultToolRegistry } from '../tool/registry';
 import { createToolExecutor } from '../tool/executor';
 import { InMemoryStore } from '../memory/in-memory.store';
+import { EventBus } from '../event-bus';
 
 /**
  * Agent 执行引擎 — 整个 Runtime 的心脏
  *
- * 驱动 ReAct 循环：
- *   INIT → THINKING → (TOOL_CALL → THINKING)* → FINISHED
- *
- * 设计原则：
- *   - 每个状态处理器只做自己的事（单一职责）
- *   - 状态转移的决策统一由 route() 路由方法负责
+ * 通过 EventBus 发射事件，而非直接 console.log。
+ * 观察者（Logger、Tracer、CostAnalyzer）订阅事件来完成各自的工作。
  */
 export class AgentExecutor {
   private stateMachine = new StateMachine();
   private steps: ExecutionStep[] = [];
   private totalTokens = 0;
-
-  /** 当前轮次模型的原始响应，供路由器和后续状态消费 */
   private lastModelResponse: ModelResponse | null = null;
 
   constructor(
@@ -36,6 +30,7 @@ export class AgentExecutor {
     private toolRegistry: DefaultToolRegistry,
     private toolExecutor: ReturnType<typeof createToolExecutor>,
     private config: AgentExecutorConfig,
+    private eventBus?: EventBus,
   ) {}
 
   async run(sessionId: string, userInput: string): Promise<ExecutionResult> {
@@ -45,7 +40,8 @@ export class AgentExecutor {
     this.lastModelResponse = null;
     this.stateMachine.reset();
 
-    // 初始化会话
+    this.eventBus?.emit('agent:start', { sessionId, userInput });
+
     const existingSession = await this.memory.getSession(sessionId);
     if (!existingSession) {
       await this.memory.addMessage(sessionId, {
@@ -59,7 +55,6 @@ export class AgentExecutor {
       content: userInput,
     });
 
-    // ========== ReAct 主循环：状态处理 → 路由决策 ==========
     this.stateMachine.transition(AgentState.THINKING, '收到用户输入，开始推理');
 
     for (let stepIndex = 0; stepIndex < this.config.maxSteps; stepIndex++) {
@@ -67,7 +62,6 @@ export class AgentExecutor {
 
       const stepStart = Date.now();
 
-      // Phase 1: 执行当前状态的处理逻辑
       switch (this.stateMachine.getState()) {
         case AgentState.THINKING:
           await this.handleThinking(sessionId, stepIndex, stepStart);
@@ -76,25 +70,33 @@ export class AgentExecutor {
           await this.handleToolCall(sessionId, stepIndex, stepStart);
           break;
         case AgentState.WAITING:
-          await this.handleWaiting(stepIndex);
           break;
       }
 
-      // Phase 2: 路由决策 — 根据当前上下文决定下一个状态
       this.route();
     }
 
     if (!this.stateMachine.isTerminal()) {
       this.stateMachine.transition(AgentState.ERROR, `超过最大步数限制 (${this.config.maxSteps})`);
+      this.eventBus?.emit('agent:error', { sessionId, error: `超过最大步数限制 (${this.config.maxSteps})` });
     }
 
-    return this.buildResult(sessionId, startTime);
+    const result = this.buildResult(sessionId, startTime);
+
+    this.eventBus?.emit('agent:finished', {
+      sessionId,
+      answer: result.finalAnswer,
+      totalSteps: result.totalSteps,
+      totalTokens: result.totalTokens,
+      durationMs: result.totalDurationMs,
+    });
+
+    return result;
   }
 
-  // ========== 状态处理器（每个只做自己的事） ==========
-
-  /** THINKING: 只负责调用大模型并记录结果 */
   private async handleThinking(sessionId: string, stepIndex: number, stepStart: number): Promise<void> {
+    this.eventBus?.emit('agent:thinking', { sessionId, stepIndex });
+
     const messages = await this.memory.getMessages(sessionId);
 
     const modelResponse = await this.model.generate({
@@ -107,10 +109,7 @@ export class AgentExecutor {
       this.totalTokens += modelResponse.usage.totalTokens;
     }
 
-    // 将模型回答写入记忆
     await this.memory.addMessage(sessionId, modelResponse.message);
-
-    // 暂存模型响应，供路由器读取
     this.lastModelResponse = modelResponse;
 
     this.steps.push({
@@ -122,15 +121,26 @@ export class AgentExecutor {
       timestamp: Date.now(),
     });
 
-    console.log(`  [Step ${stepIndex}] THINKING — 模型推理完成`);
+    this.eventBus?.emit('agent:model_reply', {
+      sessionId,
+      stepIndex,
+      content: modelResponse.message.content,
+      tokens: modelResponse.usage?.totalTokens,
+    });
   }
 
-  /** TOOL_CALL: 只负责执行 pending 的工具调用 */
-  private async handleToolCall(sessionId: string, stepIndex: number, stepStart: number): Promise<void> {
+  private async handleToolCall(sessionId: string, stepIndex: number, _stepStart: number): Promise<void> {
     const toolCalls = this.lastModelResponse?.message.toolCalls || [];
 
     for (const toolCall of toolCalls) {
       const toolStart = Date.now();
+
+      this.eventBus?.emit('agent:tool_call', {
+        sessionId,
+        stepIndex,
+        toolName: toolCall.function.name,
+        args: toolCall.function.arguments,
+      });
 
       const toolResult = await this.toolExecutor.execute(
         toolCall.function.name,
@@ -145,6 +155,8 @@ export class AgentExecutor {
         toolCallId: toolCall.id,
       });
 
+      const durationMs = Date.now() - toolStart;
+
       this.steps.push({
         stepIndex,
         state: AgentState.TOOL_CALL,
@@ -154,28 +166,24 @@ export class AgentExecutor {
           result: toolResult.result,
           error: toolResult.error,
         },
-        durationMs: Date.now() - toolStart,
+        durationMs,
         timestamp: Date.now(),
       });
 
-      console.log(`  [Step ${stepIndex}] TOOL_CALL — 执行 "${toolCall.function.name}" → ${toolResult.success ? '成功' : '失败: ' + toolResult.error}`);
+      this.eventBus?.emit('agent:tool_result', {
+        sessionId,
+        stepIndex,
+        toolName: toolCall.function.name,
+        success: toolResult.success,
+        result: toolResult.result,
+        error: toolResult.error,
+        durationMs,
+      });
     }
   }
 
-  /** WAITING: 预留的 Human-in-the-Loop 入口 */
-  private async handleWaiting(stepIndex: number): Promise<void> {
-    console.log(`  [Step ${stepIndex}] WAITING — 等待外部输入（暂未实现）`);
-  }
-
-  // ========== 路由器（统一决策下一个状态） ==========
-
-  /**
-   * 根据当前状态和上下文，决定下一步应该转移到哪个状态。
-   * 这是整个状态机的"大脑"。
-   */
   private route(): void {
     const current = this.stateMachine.getState();
-
     switch (current) {
       case AgentState.THINKING: {
         const toolCalls = this.lastModelResponse?.message.toolCalls;
@@ -186,22 +194,17 @@ export class AgentExecutor {
         }
         break;
       }
-
       case AgentState.TOOL_CALL: {
-        // 工具执行完毕后，始终回到 THINKING 让模型消化结果
         this.lastModelResponse = null;
         this.stateMachine.transition(AgentState.THINKING, '工具执行完毕，回到推理');
         break;
       }
-
       case AgentState.WAITING: {
         this.stateMachine.transition(AgentState.THINKING, '收到外部输入，继续推理');
         break;
       }
     }
   }
-
-  // ========== 结果组装 ==========
 
   private buildResult(sessionId: string, startTime: number): ExecutionResult {
     const lastAnswer = this.steps
