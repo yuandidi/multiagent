@@ -1,72 +1,77 @@
-import { MockProvider } from './model/mock.provider';
-import { InMemoryStore } from './memory/in-memory.store';
-import { DefaultToolRegistry } from './tool/registry';
-import { ToolExecutor } from './tool/executor';
-import { AgentExecutor } from './execution/agent-executor';
-import { calculatorTool, getCurrentTimeTool } from './tool/builtin-tools';
+import { LogLevel } from './types';
+import { Logger } from './observability/logger';
+import { ExecutionTracer } from './observability/tracer';
+import { CostAnalyzer } from './observability/cost-analyzer';
 
 async function main() {
   console.log('====== Agent Runtime 开始测试 ======');
-  console.log('当前阶段：Execution Core — 完整 ReAct 循环端到端验证\n');
+  console.log('当前阶段：Observability 可观测层端到端验证\n');
 
-  // 1. 初始化所有基石模块
-  const model = new MockProvider();
-  const memory = new InMemoryStore();
-  const registry = new DefaultToolRegistry();
-  const executor = new ToolExecutor(registry);
+  // 1. 初始化可观测层三大模块
+  const logger = new Logger(LogLevel.DEBUG);
+  const tracer = new ExecutionTracer();
+  const costAnalyzer = new CostAnalyzer();
 
-  // 注册工具
-  registry.registerTool(calculatorTool);
-  registry.registerTool(getCurrentTimeTool);
+  const sessionId = 'session-demo-001';
 
-  // 2. 配置 MockProvider 模拟 ReAct 行为:
-  //    第一次调用: 模型决定调用计算器工具
-  //    第二次调用: 模型根据工具结果生成最终回答
-  model.presetToolCalls = [
-    [{
-      id: 'call_001',
-      type: 'function',
-      function: {
-        name: 'calculator',
-        arguments: '{"expression": "15 * 7 + 23"}',
-      }
-    }]
-  ];
-  model.presetResponses = [
-    '根据计算器工具的结果，15 × 7 + 23 = 128。所以答案是 128！'
-  ];
+  // 2. 模拟一次完整的 Agent 执行，接入可观测层
+  logger.info('Agent 开始执行', { userInput: '帮我算 15*7+23' }, sessionId);
 
-  // 3. 创建 AgentExecutor 并运行
-  const agent = new AgentExecutor(model, memory, registry, executor, {
-    maxSteps: 10,
-    systemPrompt: '你是一个智能助手，遇到数学计算请使用 calculator 工具，不要自己算。',
-  });
+  // 开始 Trace
+  const traceId = tracer.startTrace(sessionId);
 
-  console.log('[用户]: 请帮我算一下 15 乘以 7 再加 23 等于多少？\n');
-  console.log('--- Agent ReAct 循环开始 ---');
-  
-  const result = await agent.run('session-001', '请帮我算一下 15 乘以 7 再加 23 等于多少？');
+  // ---- Step 1: 模型推理 ----
+  const thinkSpan = tracer.startSpan(traceId, 'model.generate', undefined, { model: 'gemini-3-flash-preview' });
+  logger.debug('调用模型推理...', { step: 0 }, sessionId);
+  await new Promise(r => setTimeout(r, 300)); // 模拟延迟
 
-  console.log('\n--- Agent ReAct 循环结束 ---\n');
+  costAnalyzer.recordTokenUsage(sessionId, 'gemini-3-flash-preview', 150, 45);
+  costAnalyzer.recordStep();
+  tracer.endSpan(traceId, thinkSpan, 'success', { tokens: 195 });
+  logger.info('模型决定调用工具 calculator', { step: 0 }, sessionId);
 
-  // 4. 打印执行报告
-  console.log('====== 执行报告 ======');
-  console.log(`最终状态: ${result.finalState}`);
-  console.log(`总步数:   ${result.totalSteps}`);
-  console.log(`总 Token: ${result.totalTokens}`);
-  console.log(`总耗时:   ${result.totalDurationMs}ms`);
-  console.log(`\n最终回答: ${result.finalAnswer}`);
+  // ---- Step 2: 工具执行 ----
+  const toolSpan = tracer.startSpan(traceId, 'tool.execute.calculator', thinkSpan, { expression: '15*7+23' });
+  logger.debug('执行工具 calculator...', { step: 1 }, sessionId);
+  await new Promise(r => setTimeout(r, 50));
 
-  console.log('\n--- 状态转移轨迹 ---');
-  result.steps.forEach((step, i) => {
-    if (step.toolCall) {
-      console.log(`  Step ${i}: [${step.state}] 调用 ${step.toolCall.name}(${step.toolCall.arguments}) → ${JSON.stringify(step.toolCall.result)} (${step.durationMs}ms)`);
-    } else {
-      console.log(`  Step ${i}: [${step.state}] 模型回答: "${step.modelResponse?.substring(0, 40)}..." (${step.durationMs}ms)`);
-    }
-  });
+  costAnalyzer.recordToolCall('calculator');
+  tracer.endSpan(traceId, toolSpan, 'success', { result: 128 });
+  logger.info('工具执行成功', { tool: 'calculator', result: 128, step: 1 }, sessionId);
 
-  console.log('\n====== Execution Core 测试完成 ======');
+  // ---- Step 3: 模型消化结果 ----
+  const finalSpan = tracer.startSpan(traceId, 'model.generate', undefined, { model: 'gemini-3-flash-preview' });
+  logger.debug('模型消化工具结果...', { step: 2 }, sessionId);
+  await new Promise(r => setTimeout(r, 200));
+
+  costAnalyzer.recordTokenUsage(sessionId, 'gemini-3-flash-preview', 250, 30);
+  costAnalyzer.recordStep();
+  tracer.endSpan(traceId, finalSpan, 'success', { tokens: 280 });
+  logger.info('模型给出最终回答', { answer: '15×7+23=128', step: 2 }, sessionId);
+
+  // 模拟第二个会话
+  const sessionId2 = 'session-demo-002';
+  costAnalyzer.recordTokenUsage(sessionId2, 'gemini-3-flash-preview', 100, 200);
+  costAnalyzer.recordStep();
+  costAnalyzer.recordToolCall('get_current_time');
+  costAnalyzer.recordToolCall('calculator');
+
+  // 结束 Trace
+  tracer.endTrace(traceId);
+
+  // 3. 展示可观测层的输出
+  console.log('\n====== Trace 调用树 ======');
+  console.log(tracer.formatTrace(traceId));
+
+  console.log('\n====== 成本分析报告 ======');
+  console.log(costAnalyzer.formatReport());
+
+  console.log('\n====== 日志查询示例 ======');
+  const infoLogs = logger.getEntries({ level: LogLevel.INFO, sessionId });
+  console.log(`Session ${sessionId} 的 INFO 级别日志共 ${infoLogs.length} 条:`);
+  infoLogs.forEach(e => console.log(`  ${e.message}`));
+
+  console.log('\n====== Observability 测试完成 ======');
 }
 
 main().catch(console.error);
