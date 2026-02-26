@@ -1,77 +1,81 @@
-import { LogLevel } from './types';
-import { Logger } from './observability/logger';
-import { ExecutionTracer } from './observability/tracer';
-import { CostAnalyzer } from './observability/cost-analyzer';
+import { Permission } from './types';
+import { APIKeyManager } from './control/api-key-manager';
+import { RateLimiter } from './control/rate-limiter';
+import { BudgetController } from './control/budget-controller';
+import { RequestGate } from './control/request-gate';
 
 async function main() {
   console.log('====== Agent Runtime 开始测试 ======');
-  console.log('当前阶段：Observability 可观测层端到端验证\n');
+  console.log('当前阶段：Control Plane 控制平面（单一职责重构后）\n');
 
-  // 1. 初始化可观测层三大模块
-  const logger = new Logger(LogLevel.DEBUG);
-  const tracer = new ExecutionTracer();
-  const costAnalyzer = new CostAnalyzer();
+  // 1. 各司其职地初始化
+  const keyManager = new APIKeyManager();
+  const rateLimiter = new RateLimiter();
+  const budgetController = new BudgetController();
+  const gate = new RequestGate(keyManager, rateLimiter, budgetController);
 
-  const sessionId = 'session-demo-001';
+  // 2. 注册 API Keys（纯 CRUD，不含校验逻辑）
+  keyManager.register({
+    key: 'ak-admin-001', userId: 'alice',
+    permissions: [Permission.ADMIN],
+    rateLimit: 100, budgetLimitUsd: -1,
+    createdAt: Date.now(), enabled: true,
+  });
+  keyManager.register({
+    key: 'ak-user-002', userId: 'bob',
+    permissions: [Permission.MODEL_ACCESS, Permission.TOOL_ACCESS],
+    rateLimit: 5, budgetLimitUsd: 0.01,
+    createdAt: Date.now(), enabled: true,
+  });
+  keyManager.register({
+    key: 'ak-readonly-003', userId: 'charlie',
+    permissions: [Permission.MODEL_ACCESS],
+    rateLimit: 10, budgetLimitUsd: 1.00,
+    createdAt: Date.now(), enabled: true,
+  });
 
-  // 2. 模拟一次完整的 Agent 执行，接入可观测层
-  logger.info('Agent 开始执行', { userInput: '帮我算 15*7+23' }, sessionId);
+  // 各控制器独立初始化
+  rateLimiter.init('alice', 100);
+  rateLimiter.init('bob', 5);
+  rateLimiter.init('charlie', 10);
 
-  // 开始 Trace
-  const traceId = tracer.startTrace(sessionId);
+  budgetController.init('alice', -1);
+  budgetController.init('bob', 0.01);
+  budgetController.init('charlie', 1.00);
 
-  // ---- Step 1: 模型推理 ----
-  const thinkSpan = tracer.startSpan(traceId, 'model.generate', undefined, { model: 'gemini-3-flash-preview' });
-  logger.debug('调用模型推理...', { step: 0 }, sessionId);
-  await new Promise(r => setTimeout(r, 300)); // 模拟延迟
+  console.log('[Setup] 已注册 3 个 API Key\n');
 
-  costAnalyzer.recordTokenUsage(sessionId, 'gemini-3-flash-preview', 150, 45);
-  costAnalyzer.recordStep();
-  tracer.endSpan(traceId, thinkSpan, 'success', { tokens: 195 });
-  logger.info('模型决定调用工具 calculator', { step: 0 }, sessionId);
+  // ---- 测试场景 ----
+  const test = (name: string, key: string, perms: Permission[]) => {
+    const r = gate.check(key, perms);
+    console.log(`[${name}] ${r.allowed ? '✓ 通过' : '✗ 拒绝: ' + r.reason}`);
+    return r;
+  };
 
-  // ---- Step 2: 工具执行 ----
-  const toolSpan = tracer.startSpan(traceId, 'tool.execute.calculator', thinkSpan, { expression: '15*7+23' });
-  logger.debug('执行工具 calculator...', { step: 1 }, sessionId);
-  await new Promise(r => setTimeout(r, 50));
+  test('Admin 全权限', 'ak-admin-001', [Permission.MODEL_ACCESS, Permission.DAG_ACCESS]);
+  test('普通用户访问 DAG (无权限)', 'ak-user-002', [Permission.DAG_ACCESS]);
+  test('普通用户正常访问模型', 'ak-user-002', [Permission.MODEL_ACCESS]);
+  gate.consume('ak-user-002', 0.003);
+  test('无效 Key', 'ak-fake-key', [Permission.MODEL_ACCESS]);
 
-  costAnalyzer.recordToolCall('calculator');
-  tracer.endSpan(traceId, toolSpan, 'success', { result: 128 });
-  logger.info('工具执行成功', { tool: 'calculator', result: 128, step: 1 }, sessionId);
+  console.log();
 
-  // ---- Step 3: 模型消化结果 ----
-  const finalSpan = tracer.startSpan(traceId, 'model.generate', undefined, { model: 'gemini-3-flash-preview' });
-  logger.debug('模型消化工具结果...', { step: 2 }, sessionId);
-  await new Promise(r => setTimeout(r, 200));
+  // 限流测试
+  for (let i = 0; i < 5; i++) gate.consume('ak-user-002');
+  test('请求频率超限 (Bob 6次/5限)', 'ak-user-002', [Permission.MODEL_ACCESS]);
 
-  costAnalyzer.recordTokenUsage(sessionId, 'gemini-3-flash-preview', 250, 30);
-  costAnalyzer.recordStep();
-  tracer.endSpan(traceId, finalSpan, 'success', { tokens: 280 });
-  logger.info('模型给出最终回答', { answer: '15×7+23=128', step: 2 }, sessionId);
+  console.log();
 
-  // 模拟第二个会话
-  const sessionId2 = 'session-demo-002';
-  costAnalyzer.recordTokenUsage(sessionId2, 'gemini-3-flash-preview', 100, 200);
-  costAnalyzer.recordStep();
-  costAnalyzer.recordToolCall('get_current_time');
-  costAnalyzer.recordToolCall('calculator');
+  // 预算测试（重置限流来单独测试）
+  rateLimiter.init('bob', 100);
+  budgetController.consume('bob', 0.008);
+  test('预算耗尽 (Bob $0.011/$0.01)', 'ak-user-002', [Permission.MODEL_ACCESS]);
 
-  // 结束 Trace
-  tracer.endTrace(traceId);
+  // 禁用 Key
+  keyManager.disable('ak-readonly-003');
+  test('Key 已禁用 (Charlie)', 'ak-readonly-003', [Permission.MODEL_ACCESS]);
 
-  // 3. 展示可观测层的输出
-  console.log('\n====== Trace 调用树 ======');
-  console.log(tracer.formatTrace(traceId));
-
-  console.log('\n====== 成本分析报告 ======');
-  console.log(costAnalyzer.formatReport());
-
-  console.log('\n====== 日志查询示例 ======');
-  const infoLogs = logger.getEntries({ level: LogLevel.INFO, sessionId });
-  console.log(`Session ${sessionId} 的 INFO 级别日志共 ${infoLogs.length} 条:`);
-  infoLogs.forEach(e => console.log(`  ${e.message}`));
-
-  console.log('\n====== Observability 测试完成 ======');
+  console.log('\n====== Control Plane 测试完成 ======');
 }
 
 main().catch(console.error);
