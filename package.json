@@ -1,18 +1,22 @@
 {
-  "name": "agent-runtime",
-  "version": "1.0.0",
-  "description": "Enterprise-grade Agent Runtime Framework",
+  "name": "agent-platform",
+  "version": "2.0.0",
+  "description": "Enterprise-grade Agent & Workflow Platform (Dify/Coze-like)",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
     "dev": "ts-node src/index.ts",
+    "db:generate": "prisma generate",
+    "db:push": "prisma db push",
+    "db:studio": "prisma studio",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
-  "keywords": ["agent", "runtime", "llm", "dag", "workflow"],
+  "keywords": ["agent", "platform", "llm", "dag", "workflow", "rag", "dify"],
   "author": "",
   "license": "MIT",
   "dependencies": {
     "@google/genai": "latest",
+    "@prisma/client": "^6.4.1",
     "dotenv": "^16.4.5",
     "uuid": "^9.0.1",
     "zod": "^3.22.4"
@@ -20,6 +24,7 @@
   "devDependencies": {
     "@types/node": "^20.11.16",
     "@types/uuid": "^9.0.8",
+    "prisma": "^6.4.1",
     "ts-node": "^10.9.2",
     "typescript": "^5.3.3"
   }

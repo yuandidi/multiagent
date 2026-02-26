@@ -41,6 +41,14 @@ export class Router {
     this.addRoute('POST', path, handler, options?.skipMiddleware);
   }
 
+  put(path: string, handler: RouteHandler, options?: { skipMiddleware?: boolean }): void {
+    this.addRoute('PUT', path, handler, options?.skipMiddleware);
+  }
+
+  delete(path: string, handler: RouteHandler, options?: { skipMiddleware?: boolean }): void {
+    this.addRoute('DELETE', path, handler, options?.skipMiddleware);
+  }
+
   private addRoute(method: HttpMethod, path: string, handler: RouteHandler, skipMiddleware?: boolean): void {
     const paramNames: string[] = [];
     const pattern = new RegExp(
