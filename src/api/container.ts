@@ -1,5 +1,8 @@
+import * as dotenv from 'dotenv';
+dotenv.config();
+
 import { Permission, LogLevel, ModelProvider } from '../types';
-import { MockProvider } from '../model/mock.provider';
+import { GeminiProvider } from '../model/gemini.provider';
 import { InMemoryStore } from '../memory/in-memory.store';
 import { DefaultToolRegistry } from '../tool/registry';
 import { createToolExecutor } from '../tool/executor';
@@ -45,8 +48,8 @@ export function createContainer(options: ContainerOptions = {}): Container {
   connectTracer(eventBus, tracer);
   connectCostAnalyzer(eventBus, costAnalyzer);
 
-  // 模型层（可通过选项注入真实 Provider）
-  const model: ModelProvider = options.modelProvider ?? createDefaultMockProvider();
+  // 模型层 — 默认使用真实的 Gemini Provider
+  const model: ModelProvider = options.modelProvider ?? new GeminiProvider();
 
   // 记忆层
   const memory = new InMemoryStore();
@@ -74,13 +77,4 @@ export function createContainer(options: ContainerOptions = {}): Container {
   budgetController.init('dev', 10);
 
   return { model, memory, toolRegistry, toolExecutor, gate, eventBus, logger, tracer, costAnalyzer };
-}
-
-function createDefaultMockProvider(): MockProvider {
-  const mock = new MockProvider();
-  mock.presetToolCalls = [
-    [{ id: 'call_001', type: 'function', function: { name: 'calculator', arguments: '{"expression": "42 * 3"}' } }]
-  ];
-  mock.presetResponses = ['根据计算器，42 × 3 = 126。'];
-  return mock;
 }
