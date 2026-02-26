@@ -3,7 +3,8 @@ import {
   ModelRequestOptions, 
   ModelResponse, 
   Message,
-  ToolCall
+  ToolCall,
+  ModelStreamChunk
 } from '../types';
 
 /**
@@ -58,6 +59,29 @@ export class MockProvider implements ModelProvider {
         completionTokens,
         totalTokens: promptTokens + completionTokens
       }
+    };
+  }
+
+  async *generateStream(options: ModelRequestOptions): AsyncGenerator<ModelStreamChunk, void, unknown> {
+    const response = await this.generate(options);
+    
+    // 模拟流式输出
+    const content = response.message.content;
+    const chunkSize = 5; // 每次输出 5 个字符
+    
+    for (let i = 0; i < content.length; i += chunkSize) {
+      await new Promise(resolve => setTimeout(resolve, 50)); // 模拟延迟
+      yield {
+        content: content.slice(i, i + chunkSize),
+        isFinished: false
+      };
+    }
+
+    yield {
+      content: '',
+      toolCalls: response.message.toolCalls,
+      isFinished: true,
+      usage: response.usage
     };
   }
 }

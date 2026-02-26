@@ -37,8 +37,15 @@ export interface ModelResponse {
   usage?: TokenUsage;
 }
 
+export interface ModelStreamChunk {
+  content: string;
+  toolCalls?: ToolCall[];
+  isFinished?: boolean;
+  usage?: TokenUsage;
+}
+
 export interface ModelProvider {
   readonly name: string;
   generate(options: ModelRequestOptions): Promise<ModelResponse>;
-  generateStream?(options: ModelRequestOptions): AsyncGenerator<string, void, unknown>;
+  generateStream?(options: ModelRequestOptions): AsyncGenerator<ModelStreamChunk, void, unknown>;
 }

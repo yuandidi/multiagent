@@ -4,6 +4,7 @@
 export interface RuntimeEvents {
   'agent:start':       { sessionId: string; userInput: string };
   'agent:thinking':    { sessionId: string; stepIndex: number };
+  'agent:model_chunk': { sessionId: string; stepIndex: number; chunk: string };
   'agent:model_reply': { sessionId: string; stepIndex: number; content: string; tokens?: number };
   'agent:tool_call':   { sessionId: string; stepIndex: number; toolName: string; args: string };
   'agent:tool_result': { sessionId: string; stepIndex: number; toolName: string; success: boolean; result?: any; error?: string; durationMs: number };

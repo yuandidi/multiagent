@@ -1,5 +1,5 @@
 import * as http from 'http';
-import { EventBus, RuntimeEvents } from '../event-bus';
+import { EventBus, RuntimeEvents } from '../../event-bus';
 
 /**
  * SSE（Server-Sent Events）处理器
@@ -9,13 +9,14 @@ export function createSSEHandler(eventBus: EventBus) {
   const clients = new Set<http.ServerResponse>();
 
   const eventNames: (keyof RuntimeEvents)[] = [
-    'agent:start', 'agent:thinking', 'agent:model_reply',
+    'agent:start', 'agent:thinking', 'agent:model_chunk', 'agent:model_reply',
     'agent:tool_call', 'agent:tool_result', 'agent:finished', 'agent:error',
   ];
 
   for (const eventName of eventNames) {
-    eventBus.on(eventName, (payload: any) => {
-      broadcast(eventName, payload);
+    const name = eventName;
+    eventBus.on(name, (payload: any) => {
+      broadcast(name as string, payload);
     });
   }
 

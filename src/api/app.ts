@@ -25,6 +25,7 @@ export function createApp(options?: ContainerOptions) {
   // API（需要认证）
   router.get('/api/health', health.check);
   router.post('/api/agent/run', agent.run);
+  router.post('/api/agent/stream', agent.stream);
   router.get('/api/sessions/:id/messages', agent.getMessages);
   router.get('/api/tools', tool.list);
   router.get('/api/metrics', metrics.getMetrics);

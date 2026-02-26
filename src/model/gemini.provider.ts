@@ -3,7 +3,8 @@ import {
   ModelProvider, 
   ModelRequestOptions, 
   ModelResponse, 
-  Message 
+  Message,
+  ModelStreamChunk
 } from '../types';
 
 /**
@@ -85,6 +86,45 @@ export class GeminiProvider implements ModelProvider {
       };
     } catch (error: any) {
       console.error('[GeminiProvider] 模型调用失败:', error.message);
+      throw error;
+    }
+  }
+
+  async *generateStream(options: ModelRequestOptions): AsyncGenerator<ModelStreamChunk, void, unknown> {
+    const modelName = options.model || 'gemini-3-flash-preview';
+    const systemInstructionMsg = options.messages.find(m => m.role === 'system');
+    const systemInstruction = systemInstructionMsg ? systemInstructionMsg.content : undefined;
+    const contents = this.convertToGeminiFormat(options.messages);
+
+    try {
+      const responseStream = await this.ai.models.generateContentStream({
+        model: modelName,
+        contents,
+        config: {
+          systemInstruction: systemInstruction,
+          temperature: options.temperature,
+          maxOutputTokens: options.maxTokens,
+          stopSequences: options.stop,
+        }
+      });
+
+      for await (const chunk of responseStream) {
+        // 获取 Token 的使用统计 (通常只在最后一个 chunk 中存在)
+        const usageMetadata = chunk.usageMetadata;
+        const usage = usageMetadata ? {
+          promptTokens: usageMetadata.promptTokenCount || 0,
+          completionTokens: usageMetadata.candidatesTokenCount || 0,
+          totalTokens: usageMetadata.totalTokenCount || 0
+        } : undefined;
+
+        yield {
+          content: chunk.text || '',
+          isFinished: false, // 简化处理，由调用方判断迭代结束
+          usage
+        };
+      }
+    } catch (error: any) {
+      console.error('[GeminiProvider] 模型流式调用失败:', error.message);
       throw error;
     }
   }

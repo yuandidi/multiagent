@@ -5,6 +5,8 @@ import {
   ExecutionStep, 
   ExecutionResult,
   ModelResponse,
+  ToolCall,
+  TokenUsage,
 } from '../types';
 import { StateMachine } from './state-machine';
 import { DefaultToolRegistry } from '../tool/registry';
@@ -15,8 +17,11 @@ import { EventBus } from '../event-bus';
 /**
  * Agent 执行引擎 — 整个 Runtime 的心脏
  *
- * 通过 EventBus 发射事件，而非直接 console.log。
- * 观察者（Logger、Tracer、CostAnalyzer）订阅事件来完成各自的工作。
+ * 支持两种推理模式：
+ *   - 普通模式：model.generate()，一次性返回完整结果
+ *   - 流式模式：model.generateStream()，逐 chunk 发射 agent:model_chunk 事件
+ *
+ * 外部通过 config.stream 控制使用哪种模式。
  */
 export class AgentExecutor {
   private stateMachine = new StateMachine();
@@ -29,7 +34,7 @@ export class AgentExecutor {
     private memory: InMemoryStore,
     private toolRegistry: DefaultToolRegistry,
     private toolExecutor: ReturnType<typeof createToolExecutor>,
-    private config: AgentExecutorConfig,
+    private config: AgentExecutorConfig & { stream?: boolean },
     private eventBus?: EventBus,
   ) {}
 
@@ -64,7 +69,11 @@ export class AgentExecutor {
 
       switch (this.stateMachine.getState()) {
         case AgentState.THINKING:
-          await this.handleThinking(sessionId, stepIndex, stepStart);
+          if (this.config.stream && this.model.generateStream) {
+            await this.handleThinkingStream(sessionId, stepIndex, stepStart);
+          } else {
+            await this.handleThinking(sessionId, stepIndex, stepStart);
+          }
           break;
         case AgentState.TOOL_CALL:
           await this.handleToolCall(sessionId, stepIndex, stepStart);
@@ -93,6 +102,8 @@ export class AgentExecutor {
 
     return result;
   }
+
+  // ========== 普通推理（一次性返回） ==========
 
   private async handleThinking(sessionId: string, stepIndex: number, stepStart: number): Promise<void> {
     this.eventBus?.emit('agent:thinking', { sessionId, stepIndex });
@@ -128,6 +139,62 @@ export class AgentExecutor {
       tokens: modelResponse.usage?.totalTokens,
     });
   }
+
+  // ========== 流式推理（逐 chunk 发射事件） ==========
+
+  private async handleThinkingStream(sessionId: string, stepIndex: number, stepStart: number): Promise<void> {
+    this.eventBus?.emit('agent:thinking', { sessionId, stepIndex });
+
+    const messages = await this.memory.getMessages(sessionId);
+    const stream = this.model.generateStream!({
+      model: 'gemini-3-flash-preview',
+      messages,
+      tools: this.toolRegistry.toModelToolSchemas(),
+    });
+
+    let fullContent = '';
+    let toolCalls: ToolCall[] | undefined;
+    let lastUsage: TokenUsage | undefined;
+
+    for await (const chunk of stream) {
+      if (chunk.content) {
+        fullContent += chunk.content;
+        this.eventBus?.emit('agent:model_chunk', {
+          sessionId,
+          stepIndex,
+          chunk: chunk.content,
+        });
+      }
+      if (chunk.toolCalls) toolCalls = chunk.toolCalls;
+      if (chunk.usage) lastUsage = chunk.usage;
+    }
+
+    if (lastUsage) {
+      this.totalTokens += lastUsage.totalTokens;
+    }
+
+    const assembledMessage = { role: 'assistant' as const, content: fullContent, toolCalls };
+    await this.memory.addMessage(sessionId, assembledMessage);
+    this.lastModelResponse = { message: assembledMessage, usage: lastUsage };
+
+    this.steps.push({
+      stepIndex,
+      state: AgentState.THINKING,
+      modelResponse: fullContent,
+      tokenUsage: lastUsage ? { ...lastUsage } : undefined,
+      durationMs: Date.now() - stepStart,
+      timestamp: Date.now(),
+    });
+
+    this.eventBus?.emit('agent:model_reply', {
+      sessionId,
+      stepIndex,
+      content: fullContent,
+      tokens: lastUsage?.totalTokens,
+    });
+  }
+
+  // ========== 工具执行 ==========
 
   private async handleToolCall(sessionId: string, stepIndex: number, _stepStart: number): Promise<void> {
     const toolCalls = this.lastModelResponse?.message.toolCalls || [];
@@ -182,6 +249,8 @@ export class AgentExecutor {
     }
   }
 
+  // ========== 路由决策 ==========
+
   private route(): void {
     const current = this.stateMachine.getState();
     switch (current) {
@@ -205,6 +274,8 @@ export class AgentExecutor {
       }
     }
   }
+
+  // ========== 结果组装 ==========
 
   private buildResult(sessionId: string, startTime: number): ExecutionResult {
     const lastAnswer = this.steps

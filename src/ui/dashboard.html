@@ -172,6 +172,15 @@
 
     .empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; color: var(--accents-4); font-size: 14px; gap: 8px; }
 
+    /* 流式输出的打字光标 */
+    .stream-target::after {
+      content: '▍';
+      animation: blink 0.6s step-end infinite;
+      color: var(--accents-5);
+    }
+    .stream-done::after { content: none; }
+
+    @keyframes blink { 50% { opacity: 0; } }
     @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
   </style>
 </head>
@@ -273,6 +282,18 @@
       div.innerHTML = `<div class="chat-role ${role === 'user' ? 'user-role' : ''}">${role}</div><div class="chat-content ${role === 'user' ? 'user-content' : ''}">${escapeHtml(content)}</div>`;
       chat.appendChild(div);
       chat.scrollTop = chat.scrollHeight;
+      return div;
+    }
+
+    /** 创建一个空的 assistant 气泡，返回其 content 元素用于后续追加 chunk */
+    function createStreamBubble() {
+      const chat = document.getElementById('chat');
+      const div = document.createElement('div');
+      div.className = 'chat-msg';
+      div.innerHTML = `<div class="chat-role">assistant</div><div class="chat-content stream-target"></div>`;
+      chat.appendChild(div);
+      chat.scrollTop = chat.scrollHeight;
+      return div.querySelector('.stream-target');
     }
 
     function addLog(level, message) {
@@ -363,34 +384,91 @@
       addChat('user', message);
       addLog('INFO', `User: "${message}"`);
 
+      // 创建空的流式气泡
+      const streamEl = createStreamBubble();
+      let streamedText = '';
+
       try {
-        const res = await fetch('/api/agent/run', {
+        const res = await fetch('/api/agent/stream', {
           method: 'POST', headers,
           body: JSON.stringify({ sessionId: currentSession, message }),
         });
-        const data = await res.json();
 
-        if (data.error) {
-          addChat('system', `Error: ${data.error}`);
-          addLog('ERROR', data.error);
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({ error: res.statusText }));
+          streamEl.textContent = `Error: ${errData.error || res.statusText}`;
+          addLog('ERROR', errData.error || res.statusText);
           return;
         }
 
-        addChat('assistant', data.answer);
-        addLog('INFO', `Agent responded (${data.durationMs}ms, ${data.tokens} tokens, state: ${data.state})`);
-        renderSteps(data.stepsDetail);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
 
-        if (data.stepsDetail) {
-          data.stepsDetail.forEach(s => {
-            if (s.toolCall) {
-              addLog('DEBUG', `Tool: ${s.toolCall.name} → ${JSON.stringify(s.toolCall.result || s.toolCall.error)}`);
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+
+          // 按 SSE 协议解析：每条消息以 \n\n 分隔
+          const parts = buffer.split('\n\n');
+          buffer = parts.pop(); // 最后一段可能不完整，留到下次
+
+          for (const part of parts) {
+            if (!part.trim()) continue;
+
+            let eventType = 'message';
+            let data = '';
+
+            for (const line of part.split('\n')) {
+              if (line.startsWith('event: ')) eventType = line.slice(7);
+              else if (line.startsWith('data: ')) data = line.slice(6);
             }
-          });
+
+            if (!data) continue;
+
+            try {
+              const payload = JSON.parse(data);
+
+              switch (eventType) {
+                case 'chunk':
+                  // 逐 chunk 追加到气泡中
+                  streamedText += payload.chunk;
+                  streamEl.textContent = streamedText;
+                  document.getElementById('chat').scrollTop = document.getElementById('chat').scrollHeight;
+                  break;
+
+                case 'step':
+                  if (payload.type === 'tool_call') {
+                    addLog('INFO', `Calling tool "${payload.toolName}"`);
+                  } else if (payload.type === 'tool_result') {
+                    addLog(payload.success ? 'DEBUG' : 'WARN', `Tool "${payload.toolName}" ${payload.success ? 'OK' : 'FAIL'} (${payload.durationMs}ms)`);
+                  } else if (payload.type === 'thinking') {
+                    addLog('DEBUG', `Step ${payload.stepIndex}: Thinking...`);
+                  }
+                  break;
+
+                case 'done':
+                  streamEl.textContent = payload.answer;
+                  streamEl.classList.add('stream-done');
+                  addLog('INFO', `Agent done (${payload.durationMs}ms, ${payload.tokens} tokens, state: ${payload.state})`);
+                  renderSteps(payload.stepsDetail);
+                  break;
+
+                case 'error':
+                  streamEl.textContent = `Error: ${payload.error}`;
+                  addLog('ERROR', payload.error);
+                  break;
+              }
+            } catch { /* 跳过无法解析的行 */ }
+          }
         }
       } catch (e) {
-        addChat('system', `Network error: ${e.message}`);
+        streamEl.textContent = `Network error: ${e.message}`;
         addLog('ERROR', e.message);
       } finally {
+        streamEl.classList.add('stream-done');
         btn.disabled = false;
         input.focus();
       }
