@@ -7,11 +7,11 @@ import {
   ModelResponse,
   ToolCall,
   TokenUsage,
+  MemoryStore,
 } from '../types';
 import { StateMachine } from './state-machine';
 import { DefaultToolRegistry } from '../tool/registry';
 import { createToolExecutor } from '../tool/executor';
-import { InMemoryStore } from '../memory/in-memory.store';
 import { EventBus } from '../event-bus';
 
 /**
@@ -31,7 +31,7 @@ export class AgentExecutor {
 
   constructor(
     private model: ModelProvider,
-    private memory: InMemoryStore,
+    private memory: MemoryStore,
     private toolRegistry: DefaultToolRegistry,
     private toolExecutor: ReturnType<typeof createToolExecutor>,
     private config: AgentExecutorConfig & { stream?: boolean },

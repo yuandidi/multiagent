@@ -9,8 +9,11 @@ import { createMetricsHandlers } from './handlers/metrics.handler';
 import { createDashboardHandlers } from './handlers/dashboard.handler';
 import { createSSEHandler } from './handlers/sse.handler';
 import { createDAGHandlers } from './handlers/dag.handler';
-import { createUserHandlers, createWorkspaceHandlers } from './handlers/user.handler';
-import { createAppHandlers, createConversationHandlers } from './handlers/app.handler';
+import { createUserHandlers } from './handlers/user.handler';
+import { createWorkspaceHandlers } from './handlers/workspace.handler';
+import { createAppHandlers } from './handlers/app.handler';
+import { createConversationHandlers } from './handlers/conversation.handler';
+import { createPlatformChatHandlers } from './handlers/platform-chat.handler';
 
 export function createApp(options?: ContainerOptions) {
   const container = createContainer(options);
@@ -31,6 +34,7 @@ export function createApp(options?: ContainerOptions) {
   const workspace = createWorkspaceHandlers();
   const app = createAppHandlers();
   const conversation = createConversationHandlers();
+  const platformChat = createPlatformChatHandlers(container.eventBus);
 
   // ========== Agent Runtime API（需要 API Key 认证）==========
   router.get('/api/health', health.check);
@@ -62,11 +66,14 @@ export function createApp(options?: ContainerOptions) {
   router.delete('/api/apps/:id', app.remove, { skipMiddleware: true });
   router.post('/api/apps/:id/publish', app.publish, { skipMiddleware: true });
 
-  // 对话
+  // 对话管理
   router.post('/api/apps/:appId/conversations', conversation.create, { skipMiddleware: true });
   router.get('/api/apps/:appId/conversations', conversation.list, { skipMiddleware: true });
   router.get('/api/conversations/:id/messages', conversation.getMessages, { skipMiddleware: true });
   router.delete('/api/conversations/:id', conversation.remove, { skipMiddleware: true });
+
+  // 平台对话（核心闭环 — App 驱动的流式聊天）
+  router.post('/api/apps/:appId/chat', platformChat.chat, { skipMiddleware: true });
 
   // SSE 实时事件流
   router.get('/api/events', sse.stream, { skipMiddleware: true });
