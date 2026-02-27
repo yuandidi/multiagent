@@ -1,74 +1,141 @@
 import { LogLevel, LogEntry } from '../types';
 
+const MAX_ENTRIES = 10_000;
+
+const LEVEL_PRIORITY: Record<LogLevel, number> = {
+  [LogLevel.DEBUG]: 0,
+  [LogLevel.INFO]: 1,
+  [LogLevel.WARN]: 2,
+  [LogLevel.ERROR]: 3,
+};
+
+const LEVEL_COLOR: Record<LogLevel, string> = {
+  [LogLevel.DEBUG]: '\x1b[90m',  // gray
+  [LogLevel.INFO]:  '\x1b[36m',  // cyan
+  [LogLevel.WARN]:  '\x1b[33m',  // yellow
+  [LogLevel.ERROR]: '\x1b[31m',  // red
+};
+const RESET = '\x1b[0m';
+
+export interface LogContext {
+  sessionId?: string;
+  traceId?: string;
+  [key: string]: unknown;
+}
+
 /**
  * 结构化日志引擎
- * 所有模块通过 Logger 输出日志，而非直接 console.log
- * 方便后续接入外部日志系统（如 ELK、Datadog）
+ *
+ * 核心能力：
+ *   - 模块标签(tag) — 通过 child() 创建子 logger，日志自动携带 [Tag]
+ *   - 请求级 traceId — 串联一次请求的所有日志
+ *   - 环形缓冲区 — 最多保留 MAX_ENTRIES 条，防止内存泄漏
+ *   - 结构化过滤 — 按 level / tag / sessionId / traceId 查询
  */
 export class Logger {
   private entries: LogEntry[] = [];
   private minLevel: LogLevel;
+  private tag: string | undefined;
+  private parent: Logger | undefined;
 
-  /** 日志级别优先级 */
-  private static readonly LEVEL_PRIORITY: Record<LogLevel, number> = {
-    [LogLevel.DEBUG]: 0,
-    [LogLevel.INFO]: 1,
-    [LogLevel.WARN]: 2,
-    [LogLevel.ERROR]: 3,
-  };
-
-  constructor(minLevel: LogLevel = LogLevel.DEBUG) {
+  constructor(minLevel: LogLevel = LogLevel.DEBUG, tag?: string, parent?: Logger) {
     this.minLevel = minLevel;
+    this.tag = tag;
+    this.parent = parent;
   }
 
-  debug(message: string, data?: Record<string, any>, sessionId?: string) {
-    this.log(LogLevel.DEBUG, message, data, sessionId);
+  /** 创建带模块标签的子 Logger，共享同一个 entries 存储 */
+  child(tag: string): Logger {
+    return new Logger(this.minLevel, tag, this.root());
   }
 
-  info(message: string, data?: Record<string, any>, sessionId?: string) {
-    this.log(LogLevel.INFO, message, data, sessionId);
+  debug(message: string, ctx?: LogContext): void {
+    this.write(LogLevel.DEBUG, message, ctx);
   }
 
-  warn(message: string, data?: Record<string, any>, sessionId?: string) {
-    this.log(LogLevel.WARN, message, data, sessionId);
+  info(message: string, ctx?: LogContext): void {
+    this.write(LogLevel.INFO, message, ctx);
   }
 
-  error(message: string, data?: Record<string, any>, sessionId?: string) {
-    this.log(LogLevel.ERROR, message, data, sessionId);
+  warn(message: string, ctx?: LogContext): void {
+    this.write(LogLevel.WARN, message, ctx);
   }
 
-  private log(level: LogLevel, message: string, data?: Record<string, any>, sessionId?: string) {
-    if (Logger.LEVEL_PRIORITY[level] < Logger.LEVEL_PRIORITY[this.minLevel]) return;
+  error(message: string, ctx?: LogContext): void {
+    this.write(LogLevel.ERROR, message, ctx);
+  }
+
+  getEntries(filter?: {
+    level?: LogLevel;
+    tag?: string;
+    sessionId?: string;
+    traceId?: string;
+    limit?: number;
+  }): LogEntry[] {
+    const store = this.root().entries;
+    let results = store;
+
+    if (filter?.level) {
+      const minP = LEVEL_PRIORITY[filter.level];
+      results = results.filter(e => LEVEL_PRIORITY[e.level] >= minP);
+    }
+    if (filter?.tag) {
+      results = results.filter(e => e.tag === filter.tag);
+    }
+    if (filter?.sessionId) {
+      results = results.filter(e => e.sessionId === filter.sessionId);
+    }
+    if (filter?.traceId) {
+      results = results.filter(e => e.traceId === filter.traceId);
+    }
+
+    const limit = filter?.limit ?? 200;
+    return results.slice(-limit);
+  }
+
+  clear(): void {
+    this.root().entries = [];
+  }
+
+  // ─── internals ───
+
+  private root(): Logger {
+    return this.parent ?? this;
+  }
+
+  private write(level: LogLevel, message: string, ctx?: LogContext): void {
+    if (LEVEL_PRIORITY[level] < LEVEL_PRIORITY[this.minLevel]) return;
+
+    const { sessionId, traceId, ...data } = ctx ?? {};
 
     const entry: LogEntry = {
       level,
       message,
       timestamp: Date.now(),
+      tag: this.tag,
       sessionId,
-      data,
+      traceId,
+      data: Object.keys(data).length > 0 ? data as Record<string, any> : undefined,
     };
 
-    this.entries.push(entry);
+    const store = this.root().entries;
+    store.push(entry);
+    if (store.length > MAX_ENTRIES) {
+      store.splice(0, store.length - MAX_ENTRIES);
+    }
 
+    this.print(entry);
+  }
+
+  private print(entry: LogEntry): void {
     const time = new Date(entry.timestamp).toISOString().slice(11, 23);
-    const prefix = `[${time}] [${level.padEnd(5)}]`;
-    const session = sessionId ? ` (${sessionId})` : '';
-    const extra = data ? ` ${JSON.stringify(data)}` : '';
-    console.log(`${prefix}${session} ${message}${extra}`);
-  }
+    const color = LEVEL_COLOR[entry.level];
+    const lvl = entry.level.padEnd(5);
+    const tag = entry.tag ? ` ${RESET}\x1b[90m[${entry.tag}]${RESET}` : '';
+    const sid = entry.sessionId ? ` \x1b[90msid=${entry.sessionId.slice(0, 8)}${RESET}` : '';
+    const tid = entry.traceId ? ` \x1b[90mtrace=${entry.traceId.slice(0, 8)}${RESET}` : '';
+    const extra = entry.data ? ` ${JSON.stringify(entry.data)}` : '';
 
-  getEntries(filter?: { level?: LogLevel; sessionId?: string }): LogEntry[] {
-    let results = this.entries;
-    if (filter?.level) {
-      results = results.filter(e => e.level === filter.level);
-    }
-    if (filter?.sessionId) {
-      results = results.filter(e => e.sessionId === filter.sessionId);
-    }
-    return results;
-  }
-
-  clear() {
-    this.entries = [];
+    console.log(`${color}[${time}] [${lvl}]${RESET}${tag}${sid}${tid} ${entry.message}${extra}`);
   }
 }

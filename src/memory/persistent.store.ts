@@ -3,6 +3,7 @@ import { Message, MemoryStore, SessionContext, MemoryMessage } from '../types';
 import { conversationService } from '../platform';
 import { MessageCache } from './message-cache';
 import { dbRowToMemoryMessage, messageToDbInput } from './message-mapper';
+import { Logger } from '../observability/logger';
 
 /**
  * 持久化记忆存储 — 基于 Prisma 实现 MemoryStore 接口
@@ -15,6 +16,11 @@ import { dbRowToMemoryMessage, messageToDbInput } from './message-mapper';
 export class PersistentMemoryStore implements MemoryStore {
   private sessions = new Map<string, SessionContext>();
   private cache = new MessageCache();
+  private log: Logger;
+
+  constructor(logger?: Logger) {
+    this.log = logger?.child('Memory') ?? new Logger().child('Memory');
+  }
 
   async createSession(sessionId: string, userId?: string): Promise<SessionContext> {
     const session: SessionContext = {
@@ -60,7 +66,10 @@ export class PersistentMemoryStore implements MemoryStore {
 
     conversationService
       .addMessage(sessionId, messageToDbInput(message, metadata))
-      .catch((err) => console.error('[PersistentMemoryStore] 持久化失败:', err.message));
+      .catch((err) => this.log.error('Persist message failed', {
+        sessionId,
+        error: err instanceof Error ? err.message : String(err),
+      }));
 
     return memoryMessage;
   }

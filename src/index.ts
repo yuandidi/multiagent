@@ -4,7 +4,10 @@ import { createApp } from './api/app';
 const PORT = 3000;
 
 async function main() {
-  const router = createApp();
+  const { router, container } = createApp();
+
+  // 启动时恢复向量索引
+  await container.knowledgeService.warmup();
 
   const server = http.createServer(router.handler());
 

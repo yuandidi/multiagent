@@ -10,8 +10,8 @@ type DbMessageRow = {
   createdAt: Date;
 };
 
-type DbMessageInput = {
-  role: string;
+export type DbMessageInput = {
+  role: Role;
   content: string;
   name?: string;
   toolCallId?: string;

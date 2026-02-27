@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import type { ToolListUnion } from '@google/genai';
 import { 
   ModelProvider, 
   ModelRequestOptions, 
@@ -8,26 +9,20 @@ import {
   TokenUsage,
   ModelStreamChunk
 } from '../types';
+import { Logger } from '../observability/logger';
 
-/**
- * 真实的 Gemini 提供商，接入 Google 官方最新 @google/genai SDK
- * 
- * 完整支持：
- *   - 纯文本对话
- *   - Function Calling（工具调用）
- *   - 流式输出
- *   - 多轮工具调用上下文
- */
 export class GeminiProvider implements ModelProvider {
   public readonly name = 'gemini';
   private ai: GoogleGenAI;
+  private log: Logger;
 
-  constructor(apiKey?: string) {
+  constructor(apiKey?: string, logger?: Logger) {
     const key = apiKey || process.env.GEMINI_API_KEY;
     if (!key) {
       throw new Error('缺少 GEMINI_API_KEY，请在环境变量或构造函数中提供。');
     }
     this.ai = new GoogleGenAI({ apiKey: key });
+    this.log = logger?.child('Gemini') ?? new Logger().child('Gemini');
   }
 
   async generate(options: ModelRequestOptions): Promise<ModelResponse> {
@@ -35,6 +30,13 @@ export class GeminiProvider implements ModelProvider {
     const systemInstructionMsg = options.messages.find(m => m.role === 'system');
     const systemInstruction = systemInstructionMsg ? systemInstructionMsg.content : undefined;
     const contents = this.convertToGeminiContents(options.messages);
+    const start = Date.now();
+
+    this.log.info('generate called', {
+      model: modelName,
+      messageCount: options.messages.length,
+      hasTools: !!options.tools?.length,
+    });
 
     try {
       const response = await this.ai.models.generateContent({
@@ -45,22 +47,35 @@ export class GeminiProvider implements ModelProvider {
           temperature: options.temperature,
           maxOutputTokens: options.maxTokens,
           stopSequences: options.stop,
-          tools: options.tools,
+          tools: options.tools as ToolListUnion | undefined,
         }
       });
 
       const usage = this.extractUsage(response.usageMetadata);
+      const durationMs = Date.now() - start;
 
-      // 优先检查是否有 function call
       if (response.functionCalls && response.functionCalls.length > 0) {
-        const toolCalls: ToolCall[] = response.functionCalls.map((fc: any, i: number) => ({
-          id: `call_${Date.now()}_${i}`,
-          type: 'function' as const,
-          function: {
-            name: fc.name,
-            arguments: JSON.stringify(fc.args || {}),
-          },
-        }));
+        const rawParts: any[] = response.candidates?.[0]?.content?.parts ?? [];
+        const toolCalls: ToolCall[] = response.functionCalls.map((fc: any, i: number) => {
+          const matchingPart = rawParts.find(
+            (p: any) => p.functionCall?.name === fc.name
+          );
+          return {
+            id: `call_${Date.now()}_${i}`,
+            type: 'function' as const,
+            function: {
+              name: fc.name,
+              arguments: JSON.stringify(fc.args || {}),
+            },
+            thoughtSignature: matchingPart?.thoughtSignature,
+          };
+        });
+
+        this.log.info('generate returned tool calls', {
+          durationMs,
+          toolNames: toolCalls.map(tc => tc.function.name),
+          tokens: usage?.totalTokens,
+        });
 
         return {
           message: { role: 'assistant', content: '', toolCalls },
@@ -68,12 +83,23 @@ export class GeminiProvider implements ModelProvider {
         };
       }
 
+      this.log.info('generate returned text', {
+        durationMs,
+        contentLength: (response.text || '').length,
+        tokens: usage?.totalTokens,
+      });
+
       return {
         message: { role: 'assistant', content: response.text || '' },
         usage,
       };
-    } catch (error: any) {
-      console.error('[GeminiProvider] 模型调用失败:', error.message);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.log.error('generate failed', {
+        model: modelName,
+        durationMs: Date.now() - start,
+        error: msg,
+      });
       throw error;
     }
   }
@@ -83,6 +109,13 @@ export class GeminiProvider implements ModelProvider {
     const systemInstructionMsg = options.messages.find(m => m.role === 'system');
     const systemInstruction = systemInstructionMsg ? systemInstructionMsg.content : undefined;
     const contents = this.convertToGeminiContents(options.messages);
+    const start = Date.now();
+
+    this.log.info('generateStream called', {
+      model: modelName,
+      messageCount: options.messages.length,
+      hasTools: !!options.tools?.length,
+    });
 
     try {
       const stream = await this.ai.models.generateContentStream({
@@ -93,31 +126,57 @@ export class GeminiProvider implements ModelProvider {
           temperature: options.temperature,
           maxOutputTokens: options.maxTokens,
           stopSequences: options.stop,
-          tools: options.tools,
+          tools: options.tools as ToolListUnion | undefined,
         }
       });
 
+      let chunkCount = 0;
       for await (const chunk of stream) {
+        chunkCount++;
         const usage = this.extractUsage(chunk.usageMetadata);
 
-        // 流式模式下也可能收到 function call
         if (chunk.functionCalls && chunk.functionCalls.length > 0) {
-          const toolCalls: ToolCall[] = chunk.functionCalls.map((fc: any, i: number) => ({
-            id: `call_${Date.now()}_${i}`,
-            type: 'function' as const,
-            function: {
-              name: fc.name,
-              arguments: JSON.stringify(fc.args || {}),
-            },
-          }));
+          const rawParts: any[] = chunk.candidates?.[0]?.content?.parts ?? [];
+          const toolCalls: ToolCall[] = chunk.functionCalls.map((fc: any, i: number) => {
+            const matchingPart = rawParts.find(
+              (p: any) => p.functionCall?.name === fc.name
+            );
+            return {
+              id: `call_${Date.now()}_${i}`,
+              type: 'function' as const,
+              function: {
+                name: fc.name,
+                arguments: JSON.stringify(fc.args || {}),
+              },
+              thoughtSignature: matchingPart?.thoughtSignature,
+            };
+          });
+
+          this.log.info('stream returned tool calls', {
+            durationMs: Date.now() - start,
+            chunkCount,
+            toolNames: toolCalls.map(tc => tc.function.name),
+            tokens: usage?.totalTokens,
+          });
+
           yield { content: '', toolCalls, isFinished: true, usage };
           return;
         }
 
         yield { content: chunk.text || '', isFinished: false, usage };
       }
-    } catch (error: any) {
-      console.error('[GeminiProvider] 模型流式调用失败:', error.message);
+
+      this.log.debug('stream completed', {
+        durationMs: Date.now() - start,
+        chunkCount,
+      });
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.log.error('generateStream failed', {
+        model: modelName,
+        durationMs: Date.now() - start,
+        error: msg,
+      });
       throw error;
     }
   }
@@ -140,12 +199,18 @@ export class GeminiProvider implements ModelProvider {
       if (msg.role === 'assistant' && msg.toolCalls && msg.toolCalls.length > 0) {
         contents.push({
           role: 'model',
-          parts: msg.toolCalls.map(tc => ({
-            functionCall: {
-              name: tc.function.name,
-              args: JSON.parse(tc.function.arguments),
-            },
-          })),
+          parts: msg.toolCalls.map(tc => {
+            const part: any = {
+              functionCall: {
+                name: tc.function.name,
+                args: JSON.parse(tc.function.arguments),
+              },
+            };
+            if (tc.thoughtSignature) {
+              part.thoughtSignature = tc.thoughtSignature;
+            }
+            return part;
+          }),
         });
         continue;
       }

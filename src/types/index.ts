@@ -6,3 +6,4 @@ export * from './dag';
 export * from './observability';
 export * from './control';
 export * from './sse';
+export * from './knowledge';

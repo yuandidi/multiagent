@@ -2,13 +2,12 @@ import { EventBus } from '../event-bus';
 import { Logger } from './logger';
 import { ExecutionTracer } from './tracer';
 import { CostAnalyzer } from './cost-analyzer';
-import { LogLevel } from '../types';
 
 /**
  * 将 Logger、Tracer、CostAnalyzer 连接到 EventBus。
  * 每个观察者只关注自己感兴趣的事件 —— 完全解耦。
  *
- * 这是 Observer Pattern 的典型实践：
+ * Observer Pattern：
  *   EventBus = Subject
  *   Logger / Tracer / CostAnalyzer = Observer
  */
@@ -16,39 +15,42 @@ import { LogLevel } from '../types';
 const activeTraces = new Map<string, string>();
 
 export function connectLogger(bus: EventBus, logger: Logger): void {
+  const log = logger.child('Agent');
+
   bus.on('agent:start', ({ sessionId, userInput }) => {
-    logger.info(`Agent 开始执行`, { userInput: userInput.slice(0, 100) }, sessionId);
+    log.info('Agent started', { sessionId, userInput: userInput.slice(0, 100) });
   });
 
   bus.on('agent:thinking', ({ sessionId, stepIndex }) => {
-    logger.debug(`Step ${stepIndex}: 模型推理中...`, undefined, sessionId);
+    log.debug(`Step ${stepIndex}: thinking`, { sessionId });
   });
 
   bus.on('agent:model_reply', ({ sessionId, stepIndex, content, tokens }) => {
-    logger.info(`Step ${stepIndex}: 模型推理完成`, {
-      contentPreview: content.slice(0, 80),
+    log.info(`Step ${stepIndex}: model replied`, {
+      sessionId,
+      contentLength: content.length,
       tokens: tokens ?? 0,
-    }, sessionId);
+    });
   });
 
-  bus.on('agent:tool_call', ({ sessionId, stepIndex, toolName }) => {
-    logger.info(`Step ${stepIndex}: 调用工具 "${toolName}"`, undefined, sessionId);
+  bus.on('agent:tool_call', ({ sessionId, stepIndex, toolName, args }) => {
+    log.info(`Step ${stepIndex}: calling tool "${toolName}"`, { sessionId, args });
   });
 
   bus.on('agent:tool_result', ({ sessionId, stepIndex, toolName, success, durationMs, error }) => {
     if (success) {
-      logger.info(`Step ${stepIndex}: 工具 "${toolName}" 执行成功`, { durationMs }, sessionId);
+      log.info(`Step ${stepIndex}: tool "${toolName}" succeeded`, { sessionId, durationMs });
     } else {
-      logger.warn(`Step ${stepIndex}: 工具 "${toolName}" 执行失败`, { error, durationMs }, sessionId);
+      log.warn(`Step ${stepIndex}: tool "${toolName}" failed`, { sessionId, error, durationMs });
     }
   });
 
   bus.on('agent:finished', ({ sessionId, totalSteps, totalTokens, durationMs }) => {
-    logger.info(`Agent 执行完成`, { totalSteps, totalTokens, durationMs }, sessionId);
+    log.info('Agent finished', { sessionId, totalSteps, totalTokens, durationMs });
   });
 
   bus.on('agent:error', ({ sessionId, error }) => {
-    logger.error(`Agent 执行异常`, { error }, sessionId);
+    log.error('Agent error', { sessionId, error });
   });
 }
 

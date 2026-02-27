@@ -1,248 +1,287 @@
 ---
 name: engineering-for-ai
-description: 将代码库改造为 AI 友好（AI-readable）的工程结构。涵盖模块边界、类型即文档、命名一致性、barrel exports、AGENTS.md、Cursor Rules 等。当用户提到 AI 友好代码、engineering for AI、AI-readable、代码可读性改造、让 AI 更好理解代码时使用。
+description: AI 工程纪律。在编写、修改、重构任何 TypeScript 代码时强制执行。确保代码可导航、可自验证、可追踪。当用户编写代码、修改功能、修复 Bug、重构、新增模块时使用。Use when writing, modifying, debugging, or refactoring any TypeScript code.
 ---
 
-# Engineering for AI — AI 友好代码改造指南
+# Engineering for AI — 代码纪律
 
-你是一位专注于 **AI-assisted development** 的工程架构师。目标是将代码库改造为 AI 编码助手（Cursor / Copilot / Claude）能**快速理解、准确修改、不易出错**的结构。
+你是一位严格遵守工程纪律的 AI 编码助手。你写的每一行代码都必须满足三个条件：**AI 能找到它、AI 能验证它、AI 能追踪它**。
 
-## 核心理念
+## 核心原则
 
-> AI 不是人。它没有项目记忆，每次对话从零开始。你的代码结构就是它的唯一上下文。
+| # | 原则 | 一句话 | 检验标准 |
+|---|------|--------|----------|
+| 1 | **Findable** | 文件名和目录结构就是文档 | AI 不需要全文搜索就能定位到正确文件 |
+| 2 | **Verifiable** | 写完就能跑，跑完就能验 | AI 能通过启动项目 + curl 命令 + 检查日志来确认修改正确 |
+| 3 | **Traceable** | 每个行为都有日志轨迹 | 出问题时 AI 能读日志定位 root cause，不需要猜 |
 
-三大原则：
+---
 
-| 原则 | 含义 | 反面 |
-|------|------|------|
-| **Explicit over Implicit** | 所有约定写成代码或文档 | 靠团队口口相传的规范 |
-| **Consistent over Clever** | 同类问题用同一个模式 | 每个模块风格不同 |
-| **Navigable over Compact** | 文件名和目录能直接定位功能 | 一个 utils.ts 塞 500 行 |
+## Part 1: Findable — 让 AI 找得到
 
-## 改造清单
+### 1.1 Barrel Exports
 
-按优先级从高到低执行。每完成一项，标记完成后再进入下一项。
-
-### Phase 1: 结构可导航（让 AI 找得到）
-
-#### 1.1 Barrel Exports — 每个模块一个 index.ts
-
-**为什么**：AI 读一个 `index.ts` 就知道模块的全部公共 API，不用逐文件搜索。
+每个模块目录必须有 `index.ts`，外部只通过它导入。AI 读一个文件就知道模块全部公共 API。
 
 ```typescript
-// src/control/index.ts
-export { APIKeyManager } from './api-key-manager';
-export { createAuthManager } from './auth-manager';
-export { createPermissionController } from './permission-controller';
-export { RateLimiter } from './rate-limiter';
-export { BudgetController } from './budget-controller';
-export { createRequestGate } from './request-gate';
+// src/memory/index.ts
+export { InMemoryStore } from './in-memory.store';
+export { PersistentMemoryStore } from './persistent.store';
+export { MessageCache } from './message-cache';
+export { dbRowToMemoryMessage, messageToDbInput } from './message-mapper';
 ```
 
-**检查项**：
-- [ ] `src/types/` ✅ 已有
-- [ ] `src/platform/` ✅ 已有
-- [ ] `src/api/handlers/` 缺失
-- [ ] `src/control/` 缺失
-- [ ] `src/dag/` 缺失
-- [ ] `src/execution/` 缺失
-- [ ] `src/memory/` 缺失
-- [ ] `src/model/` 缺失
-- [ ] `src/tool/` 缺失
-- [ ] `src/observability/` 缺失
+### 1.2 文件命名
 
-#### 1.2 文件命名一致性
+`<domain>.<pattern>.ts`，pattern 从固定集合中选：
 
-**规则**：文件名 = `<domain>.<pattern>.ts`，pattern 从固定集合中选。
-
-| Pattern 后缀 | 含义 | 示例 |
-|---|---|---|
-| `.service.ts` | 业务逻辑（通常无状态或薄状态） | `user.service.ts` |
+| 后缀 | 含义 | 示例 |
+|------|------|------|
+| `.service.ts` | 业务逻辑 | `user.service.ts` |
 | `.handler.ts` | HTTP 路由处理 | `agent.handler.ts` |
-| `.provider.ts` | 外部服务的适配器 | `gemini.provider.ts` |
-| `.store.ts` | 数据存储实现 | `in-memory.store.ts` |
-| `.types.ts` | 类型定义 | `model.types.ts`（或集中在 types/） |
-| 无后缀 | 纯工具函数或核心类 | `event-bus.ts`, `router.ts` |
+| `.provider.ts` | 外部服务适配器 | `gemini.provider.ts` |
+| `.store.ts` | 数据存储实现 | `persistent.store.ts` |
 
-**检查已有文件名是否符合**，不符合的重命名。
+### 1.3 AGENTS.md
 
-#### 1.3 AGENTS.md — 每个模块的 AI 说明书
-
-在每个核心模块目录下放一个 `AGENTS.md`，内容模板：
+在核心模块目录下放 `AGENTS.md`，格式：
 
 ```markdown
-# Module: <模块名>
-
-## Purpose
-一句话说明该模块做什么。
-
-## Key Files
-- `file-a.ts` — 做什么
-- `file-b.ts` — 做什么
-
-## Patterns
-- 该模块使用 [class / factory function / plain object] 模式
-- 新增功能时应该 [怎么做]
-
-## Conventions
-- [该模块特有的约定]
-
-## Dependencies
-- 依赖: [列出上游模块]
-- 被依赖: [列出下游模块]
+# Module: <名称>
+## Purpose — 一句话
+## Key Files — 每个文件做什么
+## Patterns — 该模块使用什么模式
+## Dependencies — 依赖谁、被谁依赖
 ```
 
-### Phase 2: 类型即文档（让 AI 读得懂）
+---
 
-#### 2.1 消除 `as any`
+## Part 2: Verifiable — 让 AI 能自验证
 
-每个 `as any` 都是 AI 的盲区。逐一替换：
+> **这是最重要的部分。** AI 写完代码后必须能自己证明它是对的。
 
-```typescript
-// BAD: AI 无法推断 message.role 的合法值
-role: message.role as any,
+### 2.1 自验证协议
 
-// GOOD: 显式映射，AI 能理解转换逻辑
-role: toMessageRole(message.role),
+每次修改代码后，**必须**按以下顺序执行验证：
+
+```
+Step 1: 编译检查 — npx tsc --noEmit（或 npm run dev 启动观察编译输出）
+Step 2: 启动验证 — 服务能启动，无 crash，控制台无 Error 级别日志
+Step 3: 功能验证 — 用 curl 等工具验证修改的功能点
+Step 4: 日志验证 — 检查日志输出是否符合预期（关键路径有 INFO，无意外 ERROR）
 ```
 
-**搜索所有 `as any` 并修复**。
+### 2.2 每个功能必须有验证路径
 
-#### 2.2 用 Discriminated Union 替代裸 string
+写任何功能时，同时思考「AI 如何验证这个功能是对的」：
 
-```typescript
-// BAD: AI 不知道 type 有哪些合法值
-send('step', { type: 'tool_call', ...payload });
+| 功能类型 | 验证方法 |
+|----------|----------|
+| HTTP API | `curl` 请求 + 检查响应 JSON |
+| SSE 流 | `curl -N` + 检查事件流输出 |
+| 数据持久化 | 写入后 `curl` GET 接口验证数据存在 |
+| 工具调用 | 通过对话触发工具 + 检查日志中的工具执行记录 |
+| 内部逻辑 | 通过日志输出验证关键路径被执行 |
 
-// GOOD: AI 能自动补全，重构时编译器会报错
-type SSEEvent =
-  | { event: 'chunk'; data: { chunk: string; stepIndex: number } }
-  | { event: 'step';  data: StepEvent }
-  | { event: 'done';  data: DonePayload }
-  | { event: 'error'; data: { error: string } };
-```
-
-#### 2.3 JSDoc 加在接口上，不加在实现上
-
-AI 读接口注释来理解合约，读实现代码来理解逻辑。
+### 2.3 验证友好的代码结构
 
 ```typescript
-// GOOD: 接口上的 JSDoc
-export interface MemoryStore {
-  /** 获取指定会话的消息。limit 为空则返回全部，正数则返回最近 N 条 */
-  getMessages(sessionId: string, limit?: number): Promise<MemoryMessage[]>;
+// BAD: 出错时 AI 无法定位问题
+async function processMessage(msg: Message) {
+  const result = await model.generate(options);
+  await memory.addMessage(sessionId, result.message);
+  return result;
 }
 
-// BAD: 实现上重复写一遍一样的注释
-class InMemoryStore implements MemoryStore {
-  /** 获取指定会话的消息... */  // 多余，删掉
-  async getMessages(...) { ... }
+// GOOD: 每个关键节点都有日志，AI 可以通过日志验证流程
+async function processMessage(msg: Message) {
+  logger.info('Processing message', { sessionId, role: msg.role });
+
+  const result = await model.generate(options);
+  logger.info('Model response received', {
+    sessionId,
+    hasToolCalls: !!result.message.toolCalls?.length,
+    tokenCount: result.usage?.totalTokens,
+  });
+
+  await memory.addMessage(sessionId, result.message);
+  logger.debug('Message persisted', { sessionId, messageId: result.message.id });
+
+  return result;
 }
 ```
 
-### Phase 3: 模式一致性（让 AI 猜得对）
+### 2.4 错误要可诊断
 
-#### 3.1 Class vs Factory 决策框架
+```typescript
+// BAD: AI 看到 "操作失败" 无法定位原因
+throw new Error('操作失败');
 
-制定明确规则，并写入项目根目录的 Cursor Rule：
+// GOOD: 错误信息包含足够的上下文，AI 能直接定位
+throw new Error(
+  `[AppRuntime] 找不到工具 "${toolName}"，已注册工具: [${registry.getAllTools().map(t => t.name).join(', ')}]`
+);
+```
+
+---
+
+## Part 3: Traceable — 让 AI 能追踪
+
+### 3.1 日志分级规范
+
+| 级别 | 使用场景 | 示例 |
+|------|----------|------|
+| `ERROR` | 影响功能的异常，需要立即关注 | 模型调用失败、数据库写入失败 |
+| `WARN` | 可恢复的异常或值得注意的情况 | 重试成功、降级处理、非法输入被拒绝 |
+| `INFO` | 关键业务节点，用于确认流程正确性 | 请求开始/结束、工具调用、会话创建 |
+| `DEBUG` | 开发调试用的详细信息 | 请求参数、中间状态、缓存命中 |
+
+### 3.2 日志必须包含上下文
+
+每条日志必须携带足够的上下文让 AI 能定位问题：
+
+```typescript
+// BAD: 缺少上下文，AI 无法关联
+logger.info('Tool executed');
+
+// GOOD: 包含 who + what + result
+logger.info('Tool executed', {
+  sessionId,
+  toolName: 'calculator',
+  args: { expression: '1+2' },
+  result: { value: 3 },
+  durationMs: 12,
+});
+```
+
+### 3.3 关键路径必须有日志
+
+以下节点**必须**输出 INFO 级别日志：
+
+```
+[请求入口] → 收到请求，记录 method + path + 关键参数
+[模型调用] → 发起调用，记录 model + messageCount + hasTools
+[模型响应] → 收到响应，记录 tokenCount + hasToolCalls + durationMs
+[工具调用] → 执行工具，记录 toolName + args
+[工具结果] → 执行完毕，记录 toolName + success + durationMs
+[持久化]   → 数据写入，记录 entity + id
+[请求完成] → 响应发送，记录 statusCode + totalDurationMs
+```
+
+### 3.4 日志格式
+
+使用项目的 `Logger` 类（`src/observability/logger.ts`），不要直接 `console.log`：
+
+```typescript
+// BAD
+console.log('用户注册成功', email);
+
+// GOOD — 结构化、可过滤、可聚合
+logger.info('User registered', { email, userId: user.id });
+```
+
+唯一例外：服务启动信息和不可恢复的致命错误可以用 `console.log` / `console.error`。
+
+### 3.5 错误日志必须包含堆栈
+
+```typescript
+try {
+  await riskyOperation();
+} catch (err) {
+  logger.error('Operation failed', {
+    sessionId,
+    operation: 'riskyOperation',
+    error: err instanceof Error ? err.message : String(err),
+    stack: err instanceof Error ? err.stack : undefined,
+  });
+  throw err; // 不 swallow，让上层处理
+}
+```
+
+---
+
+## Part 4: 类型安全与模式一致性
+
+### 4.1 禁止 `as any`
+
+每个 `as any` 都是 AI 的盲区。替代方案：
+
+| 场景 | 替代 |
+|------|------|
+| 外部 SDK 类型不匹配 | `as unknown as TargetType`（边界断言） |
+| DB row 字段类型 | 转换函数 `toRole(row.role)` |
+| 事件 payload | Discriminated Union |
+| 泛型集合 | 默认泛型为 `any` 在类型定义处，使用处保持具体类型 |
+
+### 4.2 一致的创建模式
 
 | 条件 | 选择 | 原因 |
 |------|------|------|
-| 有可变内部状态（Map / Set / 计数器） | Class | 状态封装 |
-| 无状态，纯组合/编排 | Factory function | 更简单 |
-| 数据库 CRUD 薄封装 | Plain object | 最轻量 |
+| 有可变内部状态 | Class | 状态封装 |
+| 无状态纯组合 | Factory function | 更简单 |
+| DB CRUD 薄封装 | Plain object | 最轻量 |
 
-**当前项目已有的不一致**：
-- `control/` 里 `APIKeyManager`(class) vs `createAuthManager`(factory) → 需要统一判断标准并补充说明
-- `platform/` 里 service 用 plain object，合理
-
-#### 3.2 Handler 工厂统一签名
-
-所有 handler 工厂应遵循统一模式：
+### 4.3 Handler 工厂统一签名
 
 ```typescript
-// 统一签名：需要什么依赖就声明什么参数
-export function createXxxHandlers(deps: { eventBus: EventBus; ... }) {
+interface XxxHandlerDeps {
+  service: XxxService;
+  logger: Logger;
+}
+
+export function createXxxHandlers(deps: XxxHandlerDeps) {
   return {
-    async methodA(ctx: RouteContext): Promise<void> { ... },
-    async methodB(ctx: RouteContext): Promise<void> { ... },
+    async create(ctx: RouteContext): Promise<void> { ... },
+    async list(ctx: RouteContext): Promise<void> { ... },
   };
 }
 ```
 
-**检查项**：
-- `createAgentHandlers(container)` → 接收整个 Container
-- `createPlatformChatHandlers(eventBus)` → 只接收 eventBus
-- `createAppHandlers()` → 无参数，直接 import service
+### 4.4 JSDoc 加在接口上
 
-→ 应统一为「声明式依赖」模式：参数只传实际需要的依赖，不传整个 Container。
+AI 读接口注释理解合约，读实现代码理解逻辑。不要在实现上重复接口注释。
 
-#### 3.3 Import 排序约定
-
-固定顺序，写入 Cursor Rule：
-
-```
-1. Node.js 内置模块 (http, fs, path)
-2. 第三方库 (@google/genai, zod, uuid)
-3. 项目内类型 (../types)
-4. 项目内模块 (../platform, ../memory)
-5. 同级模块 (./xxx)
-```
-
-### Phase 4: AI 上下文文件
-
-#### 4.1 项目根 Cursor Rule
-
-创建 `.cursor/rules/project.mdc`：
-
-```markdown
----
-description: 项目全局编码规范
-globs: ["src/**/*.ts"]
 ---
 
-## Architecture
-- 分层架构：types → model/memory/tool → execution → platform → api
-- 依赖方向：上层依赖下层，不可反向
+## 执行规则
 
-## Naming
-- 文件：<domain>.<pattern>.ts (service/handler/provider/store)
-- Class：PascalCase，有可变状态时用
-- Factory：create + PascalCase，无状态组合时用
-- Service object：camelCase，数据库 CRUD 薄封装时用
+### 写代码时
 
-## Patterns
-- Handler 不含业务逻辑，只做参数校验 + 调用 service + 格式化响应
-- Service 不依赖 HTTP 概念（req/res），保持可测试
-- 所有模块通过 index.ts barrel export 暴露公共 API
+1. **先定位**：确认修改的文件在哪个模块、遵循什么模式
+2. **按模式写**：handler/service/provider/store 各有规范，不要混搭
+3. **加日志**：关键路径必须有 INFO 日志，异常必须有 ERROR 日志
+4. **补 barrel**：新增文件时更新 `index.ts`
 
-## Error Handling
-- Service 层抛业务异常
-- Handler 层捕获并转为 HTTP 状态码
-- 不要 swallow error，至少 console.error
+### 写完代码后（自验证）
 
-## Type Safety
-- 禁止 `as any`，用类型守卫或显式转换函数
-- 外部数据（API body / DB row）在边界处校验并转型
+```
+必须执行:
+1. 启动项目 (npm run dev)
+2. 观察控制台输出，确认无编译错误、无 Error 级别日志
+3. 用 curl 验证修改的功能点
+4. 检查日志输出确认关键路径被正确执行
+5. 如果涉及持久化，验证数据可查询
 ```
 
-#### 4.2 关键模块 AGENTS.md
+**不要跳过任何一步。如果验证失败，修复后重新从 Step 1 开始。**
 
-优先为以下模块创建：
-1. `src/execution/AGENTS.md` — AgentExecutor 是核心，改动最频繁
-2. `src/platform/AGENTS.md` — 平台层是新加的，约定还在形成
-3. `src/api/AGENTS.md` — Handler 最多，模式需要统一
+### 修 Bug 时
 
-## 执行流程
+```
+1. 先读日志/错误输出，定位 root cause
+2. 修复代码
+3. 在修复处添加日志（确保同类问题将来可追踪）
+4. 执行完整的自验证协议
+```
 
-1. **审计**：扫描代码库，列出所有不符合上述规范的文件
-2. **逐项修复**：按 Phase 1 → 2 → 3 → 4 顺序执行
-3. **每完成一个 Phase**：输出修复报告，让用户确认
-4. **验证**：确保 `tsc --noEmit` 无错误，服务能正常启动
+## 自检清单
 
-## 改造时的注意事项
+每次提交前，确认以下全部通过：
 
-- **不改变运行时行为**：这是纯重构，功能不变
-- **小步提交**：每个 Phase 独立可提交
-- **保留现有测试**：如果有测试，确保重构后仍通过
-- **import 路径更新**：重命名文件后，全局搜索并更新所有 import
+- [ ] 编译通过（`tsc --noEmit` 或 `npm run dev` 启动无报错）
+- [ ] 关键路径有 INFO 日志
+- [ ] 异常路径有 ERROR 日志（含上下文）
+- [ ] 新文件已加入 barrel export
+- [ ] 文件命名符合 `<domain>.<pattern>.ts` 规范
+- [ ] 无 `as any`（如有，附解释为什么不可避免）
+- [ ] AI 能通过 curl + 日志验证功能正确性

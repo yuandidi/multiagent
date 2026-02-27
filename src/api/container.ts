@@ -16,6 +16,7 @@ import { Logger } from '../observability/logger';
 import { ExecutionTracer } from '../observability/tracer';
 import { CostAnalyzer } from '../observability/cost-analyzer';
 import { connectLogger, connectTracer, connectCostAnalyzer } from '../observability/subscribers';
+import { GeminiEmbeddingProvider, InMemoryVectorStore, RecursiveTextSplitter, createKnowledgeService, KnowledgeService } from '../knowledge';
 
 export interface Container {
   model: ModelProvider;
@@ -27,6 +28,7 @@ export interface Container {
   logger: Logger;
   tracer: ExecutionTracer;
   costAnalyzer: CostAnalyzer;
+  knowledgeService: KnowledgeService;
 }
 
 export interface ContainerOptions {
@@ -48,8 +50,7 @@ export function createContainer(options: ContainerOptions = {}): Container {
   connectTracer(eventBus, tracer);
   connectCostAnalyzer(eventBus, costAnalyzer);
 
-  // 模型层 — 默认使用真实的 Gemini Provider
-  const model: ModelProvider = options.modelProvider ?? new GeminiProvider();
+  const model: ModelProvider = options.modelProvider ?? new GeminiProvider(undefined, logger);
 
   // 记忆层
   const memory = new InMemoryStore();
@@ -76,5 +77,16 @@ export function createContainer(options: ContainerOptions = {}): Container {
   rateLimiter.init('dev', 60);
   budgetController.init('dev', 10);
 
-  return { model, memory, toolRegistry, toolExecutor, gate, eventBus, logger, tracer, costAnalyzer };
+  // 知识库 (RAG)
+  const embeddingProvider = new GeminiEmbeddingProvider({ logger });
+  const vectorStore = new InMemoryVectorStore(logger);
+  const textSplitter = new RecursiveTextSplitter();
+  const knowledgeService = createKnowledgeService({
+    embedding: embeddingProvider,
+    vectorStore,
+    textSplitter,
+    logger,
+  });
+
+  return { model, memory, toolRegistry, toolExecutor, gate, eventBus, logger, tracer, costAnalyzer, knowledgeService };
 }

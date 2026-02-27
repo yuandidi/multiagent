@@ -1,4 +1,4 @@
-import { ModelProvider, AgentExecutorConfig } from '../types';
+import { ModelProvider, AgentExecutorConfig, Tool } from '../types';
 import { GeminiProvider } from '../model/gemini.provider';
 import { DefaultToolRegistry } from '../tool/registry';
 import { createToolExecutor } from '../tool/executor';
@@ -6,12 +6,9 @@ import { calculatorTool, getCurrentTimeTool, randomNumberTool } from '../tool/bu
 import { PersistentMemoryStore } from '../memory/persistent.store';
 import { AgentExecutor } from '../execution/agent-executor';
 import { EventBus } from '../event-bus';
+import { Logger } from '../observability/logger';
 
-/**
- * 内置工具注册表
- * 所有平台内置工具在这里注册，App 通过 enabledTools 选择性启用
- */
-const BUILTIN_TOOLS = new Map([
+const BUILTIN_TOOLS = new Map<string, Tool>([
   ['calculator', calculatorTool],
   ['get_current_time', getCurrentTimeTool],
   ['random_number', randomNumberTool],
@@ -35,11 +32,11 @@ interface AppConfig {
  *   3. 创建绑定 conversationId 的 PersistentMemoryStore
  *   4. 组装 AgentExecutor 并返回
  */
-export function createAppRuntime(config: AppConfig, eventBus: EventBus) {
-  const model = resolveModelProvider(config);
+export function createAppRuntime(config: AppConfig, eventBus: EventBus, logger?: Logger) {
+  const model = resolveModelProvider(config, logger);
   const toolRegistry = resolveToolRegistry(config);
   const toolExecutor = createToolExecutor(toolRegistry);
-  const memory = new PersistentMemoryStore();
+  const memory = new PersistentMemoryStore(logger);
 
   const executorConfig: AgentExecutorConfig & { stream?: boolean } = {
     maxSteps: 10,
@@ -59,12 +56,12 @@ export function createAppRuntime(config: AppConfig, eventBus: EventBus) {
   return { executor, memory };
 }
 
-function resolveModelProvider(config: AppConfig): ModelProvider {
+function resolveModelProvider(config: AppConfig, logger?: Logger): ModelProvider {
   switch (config.modelProvider) {
     case 'gemini':
-      return new GeminiProvider();
+      return new GeminiProvider(undefined, logger);
     default:
-      return new GeminiProvider();
+      return new GeminiProvider(undefined, logger);
   }
 }
 

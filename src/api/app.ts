@@ -1,6 +1,7 @@
 import { Permission } from '../types';
 import { Router } from './router';
 import { createAuthMiddleware } from './middleware';
+import { createRequestLogger } from './request-logger.middleware';
 import { createContainer, ContainerOptions } from './container';
 import { createHealthHandlers } from './handlers/health.handler';
 import { createAgentHandlers } from './handlers/agent.handler';
@@ -14,11 +15,13 @@ import { createWorkspaceHandlers } from './handlers/workspace.handler';
 import { createAppHandlers } from './handlers/app.handler';
 import { createConversationHandlers } from './handlers/conversation.handler';
 import { createPlatformChatHandlers } from './handlers/platform-chat.handler';
+import { createKnowledgeHandlers } from './handlers/knowledge.handler';
 
 export function createApp(options?: ContainerOptions) {
   const container = createContainer(options);
   const router = new Router();
 
+  router.useGlobal(createRequestLogger(container.logger));
   router.use(createAuthMiddleware(container.gate, [Permission.MODEL_ACCESS]));
 
   const health = createHealthHandlers();
@@ -40,7 +43,11 @@ export function createApp(options?: ContainerOptions) {
   const workspace = createWorkspaceHandlers();
   const app = createAppHandlers();
   const conversation = createConversationHandlers();
-  const platformChat = createPlatformChatHandlers(container.eventBus);
+  const platformChat = createPlatformChatHandlers(container.eventBus, container.logger, container.knowledgeService);
+  const knowledge = createKnowledgeHandlers({
+    knowledgeService: container.knowledgeService,
+    logger: container.logger,
+  });
 
   // ========== Agent Runtime API（需要 API Key 认证）==========
   router.get('/api/health', health.check);
@@ -78,6 +85,16 @@ export function createApp(options?: ContainerOptions) {
   router.get('/api/conversations/:id/messages', conversation.getMessages, { skipMiddleware: true });
   router.delete('/api/conversations/:id', conversation.remove, { skipMiddleware: true });
 
+  // 知识库
+  router.post('/api/datasets', knowledge.createDataset, { skipMiddleware: true });
+  router.get('/api/workspaces/:workspaceId/datasets', knowledge.listDatasets, { skipMiddleware: true });
+  router.get('/api/datasets/:id', knowledge.getDataset, { skipMiddleware: true });
+  router.delete('/api/datasets/:id', knowledge.deleteDataset, { skipMiddleware: true });
+  router.post('/api/datasets/:datasetId/documents', knowledge.addDocument, { skipMiddleware: true });
+  router.get('/api/datasets/:datasetId/documents', knowledge.listDocuments, { skipMiddleware: true });
+  router.delete('/api/documents/:id', knowledge.deleteDocument, { skipMiddleware: true });
+  router.post('/api/knowledge/retrieve', knowledge.retrieve, { skipMiddleware: true });
+
   // 平台对话（核心闭环 — App 驱动的流式聊天）
   router.post('/api/apps/:appId/chat', platformChat.chat, { skipMiddleware: true });
 
@@ -85,7 +102,8 @@ export function createApp(options?: ContainerOptions) {
   router.get('/api/events', sse.stream, { skipMiddleware: true });
 
   // UI
-  router.get('/', dashboard.serve, { skipMiddleware: true });
+  router.get('/', dashboard.servePlatform, { skipMiddleware: true });
+  router.get('/debug', dashboard.serve, { skipMiddleware: true });
 
-  return router;
+  return { router, container };
 }

@@ -28,7 +28,14 @@ interface Route {
 export class Router {
   private routes: Route[] = [];
   private middlewares: Middleware[] = [];
+  private globalMiddlewares: Middleware[] = [];
 
+  /** 全局中间件 — 对所有路由生效（包括 skipMiddleware 的路由） */
+  useGlobal(middleware: Middleware): void {
+    this.globalMiddlewares.push(middleware);
+  }
+
+  /** 路由中间件 — 仅对未标记 skipMiddleware 的路由生效 */
   use(middleware: Middleware): void {
     this.middlewares.push(middleware);
   }
@@ -99,12 +106,12 @@ export class Router {
         const body = await this.parseBody(req);
         const ctx: RouteContext = { req, res, params, query, body };
 
-        const handler = matched.handler;
-        if (matched.skipMiddleware) {
-          await handler(ctx);
-        } else {
-          await this.runMiddlewareChain(ctx, this.middlewares, handler);
-        }
+        const routeHandler = matched.handler;
+        const chain = matched.skipMiddleware
+          ? [...this.globalMiddlewares]
+          : [...this.globalMiddlewares, ...this.middlewares];
+
+        await this.runMiddlewareChain(ctx, chain, routeHandler);
 
       } catch (error: any) {
         res.writeHead(500, { 'Content-Type': 'application/json' });

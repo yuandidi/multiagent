@@ -5,6 +5,8 @@ import { SSEEvent } from '../../types';
 import { appService, conversationService } from '../../platform';
 import { createAppRuntime } from '../../platform/app-runtime';
 import { EventBus, RuntimeEvents } from '../../event-bus';
+import { Logger } from '../../observability/logger';
+import { KnowledgeService } from '../../knowledge';
 
 function sendSSE(res: http.ServerResponse, { event, data }: SSEEvent): void {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -20,7 +22,9 @@ function sendSSE(res: http.ServerResponse, { event, data }: SSEEvent): void {
  *   4. 流式执行推理，SSE 实时推送
  *   5. 消息自动持久化到数据库
  */
-export function createPlatformChatHandlers(eventBus: EventBus) {
+export function createPlatformChatHandlers(eventBus: EventBus, logger?: Logger, knowledgeService?: KnowledgeService) {
+  const log = logger?.child('PlatformChat') ?? new Logger().child('PlatformChat');
+
   return {
     /**
      * POST /api/apps/:appId/chat
@@ -47,11 +51,13 @@ export function createPlatformChatHandlers(eventBus: EventBus) {
         return json(res, { error: 'message is required' }, 400);
       }
 
-      // 1. 加载 App 配置
       const app = await appService.findById(appId);
       if (!app) {
+        log.warn('App not found', { appId });
         return json(res, { error: 'App not found' }, 404);
       }
+
+      log.info('Chat request received', { appId, appName: app.name, hasConversationId: !!conversationId });
 
       // 2. 创建或复用 Conversation
       let convId = conversationId;
@@ -79,14 +85,57 @@ export function createPlatformChatHandlers(eventBus: EventBus) {
         sendSSE(res, { event: 'conversation', data: { conversationId: convId, isNew: true } });
       }
 
+      // RAG: 如果 App 绑定了知识库，检索相关上下文
+      const datasetIds: string[] = JSON.parse(app.datasetIds || '[]');
+      let ragContext = '';
+
+      if (knowledgeService && datasetIds.length > 0) {
+        try {
+          const retrievalResults = await knowledgeService.retrieve(message, {
+            datasetIds,
+            topK: 3,
+            minScore: 0.3,
+          });
+
+          if (retrievalResults.length > 0) {
+            ragContext = retrievalResults
+              .map((r, i) => `[${i + 1}] (来源: ${r.documentName})\n${r.content}`)
+              .join('\n\n');
+
+            log.info('RAG context injected', {
+              appId,
+              datasetCount: datasetIds.length,
+              resultCount: retrievalResults.length,
+              topScore: retrievalResults[0]?.score,
+              contextPreview: ragContext.slice(0, 200),
+            });
+          }
+        } catch (err) {
+          log.warn('RAG retrieval failed, proceeding without context', {
+            appId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+
+      // 构建增强的 system prompt
+      const ragSystemPrompt = ragContext
+        ? `${app.systemPrompt}\n\n【重要规则】以下是从知识库中检索到的参考资料，你必须严格基于这些内容来回答用户问题。禁止使用你自己的训练知识来编造或补充信息。如果参考资料无法回答问题，请说"根据现有资料无法回答"。\n\n${ragContext}`
+        : app.systemPrompt;
+
+      // 将 RAG context 也注入到用户消息中（双重保障，提高模型遵循度）
+      const enhancedMessage = ragContext
+        ? `请严格根据以下参考资料回答我的问题。\n\n参考资料：\n${ragContext}\n\n我的问题：${message}`
+        : message;
+
       const { executor } = createAppRuntime({
         modelProvider: app.modelProvider,
         modelName: app.modelName,
         temperature: app.temperature,
         maxTokens: app.maxTokens,
-        systemPrompt: app.systemPrompt,
+        systemPrompt: ragSystemPrompt,
         enabledTools: app.enabledTools,
-      }, eventBus);
+      }, eventBus, logger);
 
       type Handler<K extends keyof RuntimeEvents> = (payload: RuntimeEvents[K]) => void;
 
@@ -109,7 +158,15 @@ export function createPlatformChatHandlers(eventBus: EventBus) {
       eventBus.on('agent:thinking', onThinking);
 
       try {
-        const result = await executor.run(convId, message);
+        const result = await executor.run(convId, enhancedMessage);
+
+        log.info('Chat completed', {
+          appId,
+          conversationId: convId,
+          steps: result.totalSteps,
+          tokens: result.totalTokens,
+          durationMs: result.totalDurationMs,
+        });
 
         sendSSE(res, {
           event: 'done',
@@ -122,8 +179,10 @@ export function createPlatformChatHandlers(eventBus: EventBus) {
             durationMs: result.totalDurationMs,
           },
         });
-      } catch (error: any) {
-        sendSSE(res, { event: 'error', data: { error: error.message } });
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : String(error);
+        log.error('Chat failed', { appId, conversationId: convId, error: msg });
+        sendSSE(res, { event: 'error', data: { error: msg } });
       } finally {
         eventBus.off('agent:model_chunk', onChunk);
         eventBus.off('agent:tool_call', onToolCall);

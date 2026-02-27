@@ -15,10 +15,12 @@ export interface LogEntry {
   level: LogLevel;
   message: string;
   timestamp: number;
+  /** 产生日志的模块标签，如 "GeminiProvider"、"AgentExecutor" */
+  tag?: string;
   /** 关联的会话 ID */
   sessionId?: string;
-  /** 关联的执行步骤 */
-  stepIndex?: number;
+  /** 请求级追踪 ID，串联同一次请求的所有日志 */
+  traceId?: string;
   /** 附加的结构化数据 */
   data?: Record<string, any>;
 }

@@ -1,5 +1,5 @@
 import { prisma } from './db';
-import { MessageRole } from '@prisma/client';
+import { Role } from '../types';
 
 /**
  * 对话 Service — 管理 Conversation 和 Message 的持久化
@@ -26,7 +26,7 @@ export const conversationService = {
   },
 
   async addMessage(conversationId: string, data: {
-    role: MessageRole;
+    role: Role;
     content: string;
     name?: string;
     toolCallId?: string;

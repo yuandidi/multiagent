@@ -19,6 +19,8 @@ export interface ToolCall {
     /** JSON 字符串形式的参数 */
     arguments: string;
   };
+  /** Gemini 3+ 要求多轮 function calling 时保留的签名，用于维持推理链 */
+  thoughtSignature?: string;
 }
 
 export interface ModelRequestOptions {

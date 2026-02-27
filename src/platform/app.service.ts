@@ -26,6 +26,7 @@ export interface UpdateAppInput {
   maxTokens?: number;
   systemPrompt?: string;
   enabledTools?: string[];
+  datasetIds?: string[];
   workflowGraph?: string;
 }
 
@@ -67,6 +68,9 @@ export const appService = {
     const data: any = { ...input };
     if (input.enabledTools) {
       data.enabledTools = JSON.stringify(input.enabledTools);
+    }
+    if (input.datasetIds) {
+      data.datasetIds = JSON.stringify(input.datasetIds);
     }
     return prisma.agentApp.update({ where: { id }, data });
   },

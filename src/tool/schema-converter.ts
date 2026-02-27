@@ -34,7 +34,7 @@ export function zodToToolSchema(tool: Tool): OpenAIToolSchema {
     function: {
       name: tool.name,
       description: tool.description,
-      parameters: zodToSimpleSchema(tool.parameters as ZodObjectLike),
+      parameters: zodToSimpleSchema(tool.parameters as unknown as ZodObjectLike),
     },
   };
 }
@@ -45,7 +45,7 @@ export function zodToGeminiFunctionDeclarations(tools: Tool[]): GeminiFunctionDe
     functionDeclarations: tools.map(tool => ({
       name: tool.name,
       description: tool.description,
-      parameters: zodToGeminiSchema(tool.parameters as ZodObjectLike),
+      parameters: zodToGeminiSchema(tool.parameters as unknown as ZodObjectLike),
     })),
   };
 }
