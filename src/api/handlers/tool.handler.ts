@@ -1,11 +1,12 @@
 import { RouteContext, json } from '../router';
-import { Container } from '../container';
+import { DefaultToolRegistry } from '../../tool/registry';
 
-/**
- * 工具相关的路由处理器
- */
-export function createToolHandlers(container: Container) {
-  const { toolRegistry } = container;
+interface ToolHandlerDeps {
+  toolRegistry: DefaultToolRegistry;
+}
+
+export function createToolHandlers(deps: ToolHandlerDeps) {
+  const { toolRegistry } = deps;
 
   return {
     /** GET /api/tools — 查看已注册工具列表 */

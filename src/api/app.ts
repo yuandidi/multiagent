@@ -22,9 +22,15 @@ export function createApp(options?: ContainerOptions) {
   router.use(createAuthMiddleware(container.gate, [Permission.MODEL_ACCESS]));
 
   const health = createHealthHandlers();
-  const agent = createAgentHandlers(container);
-  const tool = createToolHandlers(container);
-  const metrics = createMetricsHandlers(container);
+  const agent = createAgentHandlers({
+    model: container.model,
+    memory: container.memory,
+    toolRegistry: container.toolRegistry,
+    toolExecutor: container.toolExecutor,
+    eventBus: container.eventBus,
+  });
+  const tool = createToolHandlers({ toolRegistry: container.toolRegistry });
+  const metrics = createMetricsHandlers({ costAnalyzer: container.costAnalyzer, logger: container.logger });
   const dag = createDAGHandlers();
   const sse = createSSEHandler(container.eventBus);
   const dashboard = createDashboardHandlers();

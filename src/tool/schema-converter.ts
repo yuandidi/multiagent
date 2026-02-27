@@ -1,49 +1,66 @@
 import { Tool } from '../types';
 
 /**
- * 将 Tool 的 Zod 参数定义转换为大模型需要的 JSON Schema 格式（纯工具函数）
- *
- * 支持两种输出格式：
- *   - OpenAI 格式：{ type: 'function', function: { name, description, parameters } }
- *   - Gemini 格式：{ functionDeclarations: [{ name, description, parameters }] }
+ * Zod schema 字段的最小接口，避免 as any
+ * Zod 的内部结构没有公开类型，这里定义我们实际访问的子集
  */
+interface ZodFieldLike {
+  _def?: { typeName?: string; description?: string };
+  isOptional(): boolean;
+}
 
-/** OpenAI 风格（保留兼容） */
-export function zodToToolSchema(tool: Tool): any {
+interface ZodObjectLike {
+  _def?: { typeName?: string };
+  shape: Record<string, ZodFieldLike>;
+}
+
+interface OpenAIToolSchema {
+  type: 'function';
+  function: { name: string; description: string; parameters: Record<string, unknown> };
+}
+
+interface GeminiFunctionDeclarations {
+  functionDeclarations: Array<{
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  }>;
+}
+
+/** OpenAI 风格 */
+export function zodToToolSchema(tool: Tool): OpenAIToolSchema {
   return {
     type: 'function',
     function: {
       name: tool.name,
       description: tool.description,
-      parameters: zodToSimpleSchema(tool.parameters),
+      parameters: zodToSimpleSchema(tool.parameters as ZodObjectLike),
     },
   };
 }
 
 /** Gemini 原生格式：多个 Tool 合并为一个 { functionDeclarations } 对象 */
-export function zodToGeminiFunctionDeclarations(tools: Tool[]): any {
+export function zodToGeminiFunctionDeclarations(tools: Tool[]): GeminiFunctionDeclarations {
   return {
     functionDeclarations: tools.map(tool => ({
       name: tool.name,
       description: tool.description,
-      parameters: zodToGeminiSchema(tool.parameters),
+      parameters: zodToGeminiSchema(tool.parameters as ZodObjectLike),
     })),
   };
 }
 
-/** Gemini 的 Schema 用 TYPE 枚举大写值 */
-function zodToGeminiSchema(schema: any): Record<string, any> {
+function zodToGeminiSchema(schema: ZodObjectLike): Record<string, unknown> {
   if (schema._def?.typeName === 'ZodObject') {
-    const shape = schema.shape;
-    const properties: Record<string, any> = {};
+    const properties: Record<string, unknown> = {};
     const required: string[] = [];
 
-    for (const [key, value] of Object.entries(shape) as any[]) {
+    for (const [key, field] of Object.entries(schema.shape)) {
       properties[key] = {
-        type: getGeminiType(value),
-        description: value._def?.description || '',
+        type: getGeminiType(field),
+        description: field._def?.description || '',
       };
-      if (!value.isOptional()) {
+      if (!field.isOptional()) {
         required.push(key);
       }
     }
@@ -53,18 +70,17 @@ function zodToGeminiSchema(schema: any): Record<string, any> {
   return { type: 'OBJECT', properties: {} };
 }
 
-function zodToSimpleSchema(schema: any): Record<string, any> {
+function zodToSimpleSchema(schema: ZodObjectLike): Record<string, unknown> {
   if (schema._def?.typeName === 'ZodObject') {
-    const shape = schema.shape;
-    const properties: Record<string, any> = {};
+    const properties: Record<string, unknown> = {};
     const required: string[] = [];
 
-    for (const [key, value] of Object.entries(shape) as any[]) {
+    for (const [key, field] of Object.entries(schema.shape)) {
       properties[key] = {
-        type: getZodPrimitiveType(value),
-        description: value._def?.description || '',
+        type: getZodPrimitiveType(field),
+        description: field._def?.description || '',
       };
-      if (!value.isOptional()) {
+      if (!field.isOptional()) {
         required.push(key);
       }
     }
@@ -74,24 +90,16 @@ function zodToSimpleSchema(schema: any): Record<string, any> {
   return { type: 'object', properties: {} };
 }
 
-function getZodPrimitiveType(schema: any): string {
-  const typeName = schema._def?.typeName;
+function getZodPrimitiveType(field: ZodFieldLike): string {
   const typeMap: Record<string, string> = {
-    ZodString: 'string',
-    ZodNumber: 'number',
-    ZodBoolean: 'boolean',
-    ZodArray: 'array',
+    ZodString: 'string', ZodNumber: 'number', ZodBoolean: 'boolean', ZodArray: 'array',
   };
-  return typeMap[typeName] || 'string';
+  return typeMap[field._def?.typeName ?? ''] || 'string';
 }
 
-function getGeminiType(schema: any): string {
-  const typeName = schema._def?.typeName;
+function getGeminiType(field: ZodFieldLike): string {
   const typeMap: Record<string, string> = {
-    ZodString: 'STRING',
-    ZodNumber: 'NUMBER',
-    ZodBoolean: 'BOOLEAN',
-    ZodArray: 'ARRAY',
+    ZodString: 'STRING', ZodNumber: 'NUMBER', ZodBoolean: 'BOOLEAN', ZodArray: 'ARRAY',
   };
-  return typeMap[typeName] || 'STRING';
+  return typeMap[field._def?.typeName ?? ''] || 'STRING';
 }

@@ -1,8 +1,14 @@
 import { RouteContext, json } from '../router';
-import { Container } from '../container';
+import { Logger } from '../../observability/logger';
+import { CostAnalyzer } from '../../observability/cost-analyzer';
 
-export function createMetricsHandlers(container: Container) {
-  const { costAnalyzer, logger } = container;
+interface MetricsHandlerDeps {
+  costAnalyzer: CostAnalyzer;
+  logger: Logger;
+}
+
+export function createMetricsHandlers(deps: MetricsHandlerDeps) {
+  const { costAnalyzer, logger } = deps;
 
   return {
     async getMetrics({ res }: RouteContext): Promise<void> {

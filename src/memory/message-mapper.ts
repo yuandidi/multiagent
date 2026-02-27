@@ -1,11 +1,6 @@
-import { Message, MemoryMessage } from '../types';
+import { Message, MemoryMessage, Role } from '../types';
 
-/**
- * 消息格式转换器 — DB 记录 ↔ MemoryMessage
- *
- * 职责单一：数据库行和内存对象之间的双向转换
- */
-export function dbRowToMemoryMessage(row: {
+type DbMessageRow = {
   id: string;
   role: string;
   content: string;
@@ -13,10 +8,29 @@ export function dbRowToMemoryMessage(row: {
   toolCallId?: string | null;
   toolCalls?: string | null;
   createdAt: Date;
-}): MemoryMessage {
+};
+
+type DbMessageInput = {
+  role: string;
+  content: string;
+  name?: string;
+  toolCallId?: string;
+  toolCalls?: any[];
+  tokenCount?: number;
+  durationMs?: number;
+};
+
+const VALID_ROLES: Set<string> = new Set(['system', 'user', 'assistant', 'tool']);
+
+function toRole(raw: string): Role {
+  if (VALID_ROLES.has(raw)) return raw as Role;
+  return 'user';
+}
+
+export function dbRowToMemoryMessage(row: DbMessageRow): MemoryMessage {
   return {
     id: row.id,
-    role: row.role as any,
+    role: toRole(row.role),
     content: row.content,
     name: row.name ?? undefined,
     toolCallId: row.toolCallId ?? undefined,
@@ -25,9 +39,9 @@ export function dbRowToMemoryMessage(row: {
   };
 }
 
-export function messageToDbInput(message: Message, metadata?: Record<string, any>) {
+export function messageToDbInput(message: Message, metadata?: Record<string, any>): DbMessageInput {
   return {
-    role: message.role as any,
+    role: message.role,
     content: message.content,
     name: message.name,
     toolCallId: message.toolCallId,

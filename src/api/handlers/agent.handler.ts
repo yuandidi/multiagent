@@ -1,10 +1,20 @@
 import { RouteContext, json } from '../router';
+import { ModelProvider, MemoryStore } from '../../types';
 import { AgentExecutor } from '../../execution/agent-executor';
-import { Container } from '../container';
-import { RuntimeEvents } from '../../event-bus';
+import { DefaultToolRegistry } from '../../tool/registry';
+import { createToolExecutor } from '../../tool/executor';
+import { EventBus, RuntimeEvents } from '../../event-bus';
 
-export function createAgentHandlers(container: Container) {
-  const { model, memory, toolRegistry, toolExecutor, eventBus } = container;
+interface AgentHandlerDeps {
+  model: ModelProvider;
+  memory: MemoryStore;
+  toolRegistry: DefaultToolRegistry;
+  toolExecutor: ReturnType<typeof createToolExecutor>;
+  eventBus: EventBus;
+}
+
+export function createAgentHandlers(deps: AgentHandlerDeps) {
+  const { model, memory, toolRegistry, toolExecutor, eventBus } = deps;
 
   return {
     /** POST /api/agent/run — 普通模式 */

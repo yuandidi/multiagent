@@ -1,0 +1,102 @@
+---
+description: 项目全局编码规范 — AI 编码助手在修改本项目代码时必须遵守的约定
+globs:
+  - "src/**/*.ts"
+---
+
+# Agent Platform 编码规范
+
+## Architecture
+
+分层架构，依赖方向：下层 → 上层（上层依赖下层，不可反向）
+
+```
+types          ← 纯类型定义，零依赖
+model          ← LLM Provider 实现
+memory         ← 记忆存储（内存 / 持久化）
+tool           ← 工具注册、执行、Schema 转换
+execution      ← Agent 推理循环（核心引擎）
+observability  ← 日志、追踪、成本分析
+control        ← API Key、限流、预算
+event-bus      ← 跨模块事件通信
+platform       ← 多租户平台层（User/Workspace/App/Conversation）
+api            ← HTTP 路由与 Handler（最上层）
+```
+
+## Module Boundaries
+
+- 每个模块目录有 `index.ts` barrel export，外部只通过 `index.ts` 导入
+- 模块内部文件可以互相直接 import
+- 跨模块 import 通过 barrel：`import { Xxx } from '../模块名'`
+
+## Naming Conventions
+
+| 类别 | 规则 | 示例 |
+|------|------|------|
+| 文件名 | `<domain>.<pattern>.ts` | `user.service.ts`, `gemini.provider.ts` |
+| Class | PascalCase，有可变状态时用 | `AgentExecutor`, `EventBus` |
+| Factory | `create` + PascalCase，无状态组合时用 | `createAppRuntime()` |
+| Service | camelCase plain object，DB CRUD 薄封装 | `userService`, `appService` |
+| Handler | `create` + Domain + `Handlers`，返回方法对象 | `createAgentHandlers(deps)` |
+| Type/Interface | PascalCase | `MemoryStore`, `ModelProvider` |
+
+## Handler Pattern
+
+```typescript
+interface XxxHandlerDeps {
+  // 只列出实际需要的依赖，不传整个 Container
+  eventBus: EventBus;
+}
+
+export function createXxxHandlers(deps: XxxHandlerDeps) {
+  const { eventBus } = deps;
+  return {
+    async methodName(ctx: RouteContext): Promise<void> { ... },
+  };
+}
+```
+
+- Handler 不含业务逻辑：参数校验 → 调用 service → 格式化响应
+- Service 不依赖 HTTP 概念（无 req/res）
+- 平台 API 直接 import service（module-level singleton）
+- Runtime API 通过 deps 注入运行时实例
+
+## Type Safety
+
+- **禁止 `as any`**：用类型守卫、转换函数或最小接口替代
+- **外部数据边界校验**：API body / DB row 在边界处校验并转型
+- **SSE 事件用 `SSEEvent` union type**（见 `types/sse.ts`）
+- **Zod schema 是工具参数的 single source of truth**
+
+## Import Order
+
+```typescript
+// 1. Node.js 内置模块
+import * as http from 'http';
+
+// 2. 第三方库
+import { z } from 'zod';
+
+// 3. 项目类型
+import { ModelProvider, MemoryStore } from '../types';
+
+// 4. 项目模块
+import { appService } from '../platform';
+
+// 5. 同级文件
+import { MessageCache } from './message-cache';
+```
+
+## Error Handling
+
+- Service 层抛业务异常（`throw new Error(...)`）
+- Handler 层 try/catch 并转为 HTTP 状态码
+- 不要 swallow error，至少 `console.error`
+- SSE 流中的错误通过 `event: error` 推送
+
+## Comments
+
+- **JSDoc 加在接口/类型上**，说明合约
+- **实现层不重复接口注释**
+- **不写显而易见的注释**（如 "获取用户" for `getUser()`）
+- **只解释 why，不解释 what**

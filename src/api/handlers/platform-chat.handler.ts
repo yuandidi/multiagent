@@ -1,7 +1,14 @@
+import * as http from 'http';
+
 import { RouteContext, json } from '../router';
+import { SSEEvent } from '../../types';
 import { appService, conversationService } from '../../platform';
 import { createAppRuntime } from '../../platform/app-runtime';
 import { EventBus, RuntimeEvents } from '../../event-bus';
+
+function sendSSE(res: http.ServerResponse, { event, data }: SSEEvent): void {
+  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
 
 /**
  * 平台对话 Handler
@@ -68,16 +75,10 @@ export function createPlatformChatHandlers(eventBus: EventBus) {
         'Connection': 'keep-alive',
       });
 
-      const send = (event: string, data: any) => {
-        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-      };
-
-      // 推送对话 ID（前端需要知道后续请求用哪个 conversationId）
       if (isNewConversation) {
-        send('conversation', { conversationId: convId, isNew: true });
+        sendSSE(res, { event: 'conversation', data: { conversationId: convId, isNew: true } });
       }
 
-      // 4. 组装 AppRuntime
       const { executor } = createAppRuntime({
         modelProvider: app.modelProvider,
         modelName: app.modelName,
@@ -87,20 +88,19 @@ export function createPlatformChatHandlers(eventBus: EventBus) {
         enabledTools: app.enabledTools,
       }, eventBus);
 
-      // 5. 注册 SSE 事件监听
       type Handler<K extends keyof RuntimeEvents> = (payload: RuntimeEvents[K]) => void;
 
       const onChunk: Handler<'agent:model_chunk'> = ({ chunk, stepIndex }) => {
-        send('chunk', { chunk, stepIndex });
+        sendSSE(res, { event: 'chunk', data: { chunk, stepIndex } });
       };
       const onToolCall: Handler<'agent:tool_call'> = (payload) => {
-        send('step', { type: 'tool_call', ...payload });
+        sendSSE(res, { event: 'step', data: { type: 'tool_call', ...payload } });
       };
       const onToolResult: Handler<'agent:tool_result'> = (payload) => {
-        send('step', { type: 'tool_result', ...payload });
+        sendSSE(res, { event: 'step', data: { type: 'tool_result', ...payload } });
       };
       const onThinking: Handler<'agent:thinking'> = (payload) => {
-        send('step', { type: 'thinking', ...payload });
+        sendSSE(res, { event: 'step', data: { type: 'thinking', ...payload } });
       };
 
       eventBus.on('agent:model_chunk', onChunk);
@@ -109,20 +109,21 @@ export function createPlatformChatHandlers(eventBus: EventBus) {
       eventBus.on('agent:thinking', onThinking);
 
       try {
-        // 6. 执行推理（conversationId 作为 sessionId）
         const result = await executor.run(convId, message);
 
-        // 7. 推送最终结果
-        send('done', {
-          conversationId: convId,
-          answer: result.finalAnswer,
-          state: result.finalState,
-          steps: result.totalSteps,
-          tokens: result.totalTokens,
-          durationMs: result.totalDurationMs,
+        sendSSE(res, {
+          event: 'done',
+          data: {
+            conversationId: convId,
+            answer: result.finalAnswer,
+            state: result.finalState,
+            steps: result.totalSteps,
+            tokens: result.totalTokens,
+            durationMs: result.totalDurationMs,
+          },
         });
       } catch (error: any) {
-        send('error', { error: error.message });
+        sendSSE(res, { event: 'error', data: { error: error.message } });
       } finally {
         eventBus.off('agent:model_chunk', onChunk);
         eventBus.off('agent:tool_call', onToolCall);
