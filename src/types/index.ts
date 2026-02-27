@@ -8,3 +8,4 @@ export * from './control';
 export * from './sse';
 export * from './knowledge';
 export * from './workflow';
+export * from './multi-agent';

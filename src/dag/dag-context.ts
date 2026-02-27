@@ -104,7 +104,9 @@ export class DAGContext {
     let success = true;
     for (const [id, state] of this.nodeStates) {
       nodes[id] = state;
-      if (state.status !== TaskStatus.COMPLETED) success = false;
+      if (state.status !== TaskStatus.COMPLETED && state.status !== TaskStatus.SKIPPED) {
+        success = false;
+      }
     }
     return { nodes, success, totalDurationMs: Date.now() - startTime };
   }

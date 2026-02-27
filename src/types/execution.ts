@@ -66,4 +66,6 @@ export interface AgentExecutorConfig {
   maxSteps: number;
   /** 系统提示词 */
   systemPrompt: string;
+  /** LLM 模型名称，不填则使用默认模型 */
+  modelName?: string;
 }
