@@ -214,37 +214,25 @@ registerNodeHandler('agent', async (node, inputs, ctx) => {
   const values = Object.values(flatInputs).filter(v => v !== undefined);
   const userMessage = values.map(v => typeof v === 'string' ? v : JSON.stringify(v)).join('\n\n');
 
+  const mode = hasInnerWorkflow(config) ? 'sub-workflow' : 'simple-llm';
+
   ctx.logger.info('Agent node executing', {
     nodeId: node.id,
     agentName: config.agentName,
     role: config.role,
-    hasInnerWorkflow: !!config.innerWorkflow,
+    mode,
     inputLength: userMessage.length,
   });
 
   try {
-    let output: string;
-
-    if (config.innerWorkflow && config.innerWorkflow.nodes.length > 0) {
-      const subResult = await executeDAG(
-        compileWorkflow(config.innerWorkflow, ctx, userMessage, ctx.logger),
-        ctx.logger,
-      );
-      const endNode = config.innerWorkflow.nodes.find(n => n.type === 'end');
-      const endOutput = endNode ? subResult.nodes[endNode.id]?.result : undefined;
-      output = typeof endOutput === 'string' ? endOutput : JSON.stringify(endOutput ?? '');
-    } else {
-      output = await ctx.callLLM({
-        model: config.modelName,
-        systemPrompt: config.systemPrompt,
-        userMessage,
-        temperature: config.temperature,
-      });
-    }
+    const output = mode === 'sub-workflow'
+      ? await executeSubWorkflow(config, userMessage, ctx)
+      : await executeSingleLLM(config, userMessage, ctx);
 
     ctx.logger.info('Agent node completed', {
       nodeId: node.id,
       agentName: config.agentName,
+      mode,
       durationMs: Date.now() - start,
       outputLength: output.length,
     });
@@ -254,12 +242,50 @@ registerNodeHandler('agent', async (node, inputs, ctx) => {
     ctx.logger.error('Agent node failed', {
       nodeId: node.id,
       agentName: config.agentName,
+      mode,
       error: err instanceof Error ? err.message : String(err),
       durationMs: Date.now() - start,
     });
     throw err;
   }
 });
+
+function hasInnerWorkflow(config: AgentNodeConfig): boolean {
+  return !!config.innerWorkflow && config.innerWorkflow.nodes.length > 0;
+}
+
+async function executeSubWorkflow(
+  config: AgentNodeConfig,
+  userMessage: string,
+  ctx: import('../types').NodeHandlerContext,
+): Promise<string> {
+  const graph = config.innerWorkflow!;
+  const taskNodes = compileWorkflow(graph, ctx, userMessage, ctx.logger);
+  const dagResult = await executeDAG(taskNodes, ctx.logger);
+
+  ctx.logger.debug('Sub-workflow DAG finished', {
+    agentName: config.agentName,
+    success: dagResult.success,
+    nodesCompleted: Object.values(dagResult.nodes).filter(n => n.status === 'COMPLETED').length,
+  });
+
+  const endNode = graph.nodes.find(n => n.type === 'end');
+  const endOutput = endNode ? dagResult.nodes[endNode.id]?.result : undefined;
+  return typeof endOutput === 'string' ? endOutput : JSON.stringify(endOutput ?? '');
+}
+
+async function executeSingleLLM(
+  config: AgentNodeConfig,
+  userMessage: string,
+  ctx: import('../types').NodeHandlerContext,
+): Promise<string> {
+  return ctx.callLLM({
+    model: config.modelName,
+    systemPrompt: config.systemPrompt,
+    userMessage,
+    temperature: config.temperature,
+  });
+}
 
 // ─── End 节点 ───
 

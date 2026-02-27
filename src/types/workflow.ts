@@ -6,6 +6,9 @@
  *   WorkflowCompiler = JSON → TaskNodeConfig[]（可执行）
  */
 
+import { Logger } from '../observability/logger';
+import { ModelProvider } from './model';
+
 // ─── 节点类型 ───
 
 export type WorkflowNodeType =
@@ -189,16 +192,12 @@ export interface WorkflowExecutionResult {
 
 // ─── 节点处理器契约 ───
 
-import { Logger } from '../observability/logger';
-
 /** 节点处理器的执行签名 */
 export type NodeHandler = (
   node: WorkflowNode,
   inputs: Record<string, unknown>,
   context: NodeHandlerContext,
 ) => Promise<unknown>;
-
-import { ModelProvider } from './model';
 
 /** 节点处理器的运行时上下文（由 WorkflowService 注入） */
 export interface NodeHandlerContext {

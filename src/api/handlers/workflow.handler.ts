@@ -67,7 +67,8 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
       let graph: WorkflowGraph;
       try {
         graph = JSON.parse(app.workflowGraph);
-      } catch {
+      } catch (err) {
+        log.error('Invalid workflow graph JSON', { appId, error: err instanceof Error ? err.message : String(err) });
         return json(res, { error: 'Invalid workflow graph JSON' }, 400);
       }
 
@@ -110,12 +111,15 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
      * 获取 App 的工作流
      */
     async getWorkflow({ params, res }: RouteContext): Promise<void> {
-      const app = await appService.findById(params.appId);
+      const { appId } = params;
+      const app = await appService.findById(appId);
       if (!app) {
+        log.warn('getWorkflow: app not found', { appId });
         return json(res, { error: 'App not found' }, 404);
       }
 
       const graph = app.workflowGraph ? JSON.parse(app.workflowGraph) : null;
+      log.debug('Workflow fetched', { appId, hasGraph: !!graph });
       json(res, { graph });
     },
   };

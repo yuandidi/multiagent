@@ -1,8 +1,9 @@
 import { useState, useCallback, useRef } from 'react';
-import type { Node } from '@xyflow/react';
-import { WorkflowCanvas, toReactFlowNodes, toReactFlowEdges, type CanvasApi } from '../components/workflow/WorkflowCanvas';
+import { WorkflowCanvas, type CanvasApi } from '../components/workflow/WorkflowCanvas';
+import { toReactFlowNodes, toReactFlowEdges } from '../components/workflow/graph-utils';
 import { NodePalette } from '../components/workflow/NodePalette';
 import { NodeConfigPanel } from '../components/workflow/NodeConfigPanel';
+import { ResultPanel } from '../components/workflow/ResultPanel';
 import { post } from '../lib/api';
 import {
   OUTER_NODE_TYPES,
@@ -32,6 +33,14 @@ const DEFAULT_OUTER: WorkflowGraph = {
     { id: 'e3', source: 'agent1', target: 'end' },
     { id: 'e4', source: 'agent2', target: 'end' },
   ],
+};
+
+const DEFAULT_INNER: WorkflowGraph = {
+  nodes: [
+    { id: 'inner_start', type: 'start', position: { x: 50, y: 200 }, label: 'Start', config: { variableName: 'input' } },
+    { id: 'inner_end', type: 'end', position: { x: 500, y: 200 }, label: 'End', config: { outputTemplate: '' } },
+  ],
+  edges: [],
 };
 
 const ALL_TYPES = [...OUTER_NODE_TYPES, ...INNER_NODE_TYPES].reduce((acc, t) => {
@@ -80,13 +89,7 @@ export function WorkflowPage() {
     setEditingAgent({
       nodeId,
       agentName: (config.agentName as string) || node.label,
-      innerGraph: existing || {
-        nodes: [
-          { id: 'inner_start', type: 'start', position: { x: 50, y: 200 }, label: 'Start', config: { variableName: 'input' } },
-          { id: 'inner_end', type: 'end', position: { x: 500, y: 200 }, label: 'End', config: { outputTemplate: '' } },
-        ],
-        edges: [],
-      },
+      innerGraph: existing || DEFAULT_INNER,
     });
     setSelectedNode(null);
   }, []);
@@ -133,45 +136,11 @@ export function WorkflowPage() {
 
   return (
     <div className="flex h-full">
-      {/* Left sidebar */}
+      {/* Left sidebar: palette + run */}
       <div className="w-[180px] border-r border-border flex flex-col shrink-0 bg-surface overflow-y-auto">
-        {/* Breadcrumb */}
-        <div className="px-3 py-2 border-b border-border">
-          <div className="flex items-center gap-1 text-[11px]">
-            <button
-              onClick={isInner ? exitAgent : undefined}
-              className={`font-semibold ${isInner ? 'text-accent cursor-pointer hover:underline' : 'text-text'}`}
-            >
-              Workflow
-            </button>
-            {isInner && (
-              <>
-                <span className="text-text-dim">/</span>
-                <span className="text-text font-semibold truncate">{editingAgent.agentName}</span>
-              </>
-            )}
-          </div>
-        </div>
-
+        <Breadcrumb isInner={isInner} agentName={editingAgent?.agentName} onBack={exitAgent} />
         <NodePalette nodeTypes={currentTypes} />
-
-        {/* Run panel */}
-        <div className="mt-auto p-3 border-t border-border">
-          <div className="text-[10px] text-text-dim mb-1">Input</div>
-          <textarea
-            value={input}
-            onChange={e => setInput(e.target.value)}
-            rows={3}
-            className="w-full bg-bg border border-border rounded px-2 py-1.5 text-[11px] text-text resize-none focus:outline-none focus:border-accent"
-          />
-          <button
-            onClick={run}
-            disabled={running}
-            className="mt-2 w-full py-1.5 rounded-md text-[12px] font-semibold bg-accent text-white hover:bg-accent/90 disabled:opacity-50 cursor-pointer transition-colors"
-          >
-            {running ? 'Running...' : 'Run Workflow'}
-          </button>
-        </div>
+        <RunPanel input={input} onInputChange={setInput} onRun={run} running={running} />
       </div>
 
       {/* Canvas */}
@@ -185,90 +154,113 @@ export function WorkflowPage() {
           onDoubleClickAgent={isInner ? undefined : enterAgent}
           onReady={api => { canvasApiRef.current = api; }}
         />
-
-        {isInner && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-lg px-4 py-1.5 text-[11px] font-semibold backdrop-blur-sm">
-            Editing: {editingAgent.agentName}'s inner workflow
-            <button
-              onClick={exitAgent}
-              className="ml-3 text-amber-400 underline cursor-pointer hover:text-amber-200"
-            >
-              Back
-            </button>
-          </div>
-        )}
+        {isInner && <InnerBanner agentName={editingAgent.agentName} onBack={exitAgent} />}
       </div>
 
       {/* Right sidebar: config or results */}
       <div className="w-[240px] border-l border-border flex flex-col shrink-0 bg-surface overflow-y-auto">
-        {selectedNode ? (
-          <NodeConfigPanel
-            nodeId={selectedNode.id}
-            data={selectedNode.data}
-            onUpdate={onUpdateNodeConfig}
-            onEnterAgent={isInner ? undefined : enterAgent}
-          />
-        ) : result ? (
-          <ResultPanel result={result} />
-        ) : error ? (
-          <div className="p-3">
-            <div className="text-[11px] text-red font-semibold mb-1">Error</div>
-            <div className="text-[11px] text-red/80">{error}</div>
-          </div>
-        ) : (
-          <div className="p-3 text-[11px] text-text-dim">
-            {isInner
-              ? 'Drag process nodes onto the canvas to build this agent\'s internal workflow.'
-              : 'Drag agent nodes onto the canvas. Double-click an agent to edit its inner workflow.'
-            }
-          </div>
+        <RightPanel
+          selectedNode={selectedNode}
+          onUpdateConfig={onUpdateNodeConfig}
+          onEnterAgent={isInner ? undefined : enterAgent}
+          result={result}
+          error={error}
+          isInner={isInner}
+        />
+      </div>
+    </div>
+  );
+}
+
+// ─── Sub-components (presentational, single-responsibility) ───
+
+function Breadcrumb({ isInner, agentName, onBack }: { isInner: boolean; agentName?: string; onBack: () => void }) {
+  return (
+    <div className="px-3 py-2 border-b border-border">
+      <div className="flex items-center gap-1 text-[11px]">
+        <button
+          onClick={isInner ? onBack : undefined}
+          className={`font-semibold ${isInner ? 'text-accent cursor-pointer hover:underline' : 'text-text'}`}
+        >
+          Workflow
+        </button>
+        {isInner && agentName && (
+          <>
+            <span className="text-text-dim">/</span>
+            <span className="text-text font-semibold truncate">{agentName}</span>
+          </>
         )}
       </div>
     </div>
   );
 }
 
-function ResultPanel({ result }: { result: WorkflowResult }) {
+function RunPanel({ input, onInputChange, onRun, running }: {
+  input: string; onInputChange: (v: string) => void; onRun: () => void; running: boolean;
+}) {
   return (
-    <div className="p-3 flex flex-col gap-2">
-      <div className="flex items-center justify-between">
-        <div className="text-[11px] uppercase tracking-wider text-text-dim font-semibold">Results</div>
-        <span className={`text-[10px] font-semibold ${result.success ? 'text-green-400' : 'text-red'}`}>
-          {result.success ? 'SUCCESS' : 'FAILED'}
-        </span>
-      </div>
-      <div className="text-[10px] text-text-dim">{result.totalDurationMs}ms</div>
+    <div className="mt-auto p-3 border-t border-border">
+      <div className="text-[10px] text-text-dim mb-1">Input</div>
+      <textarea
+        value={input}
+        onChange={e => onInputChange(e.target.value)}
+        rows={3}
+        className="w-full bg-bg border border-border rounded px-2 py-1.5 text-[11px] text-text resize-none focus:outline-none focus:border-accent"
+      />
+      <button
+        onClick={onRun}
+        disabled={running}
+        className="mt-2 w-full py-1.5 rounded-md text-[12px] font-semibold bg-accent text-white hover:bg-accent/90 disabled:opacity-50 cursor-pointer transition-colors"
+      >
+        {running ? 'Running...' : 'Run Workflow'}
+      </button>
+    </div>
+  );
+}
 
-      <div className="border-t border-border pt-2 mt-1">
-        <div className="text-[10px] text-text-dim mb-1">Output</div>
-        <div className="bg-bg border border-border rounded p-2 text-[11px] text-text whitespace-pre-wrap max-h-[200px] overflow-y-auto">
-          {typeof result.output === 'string' ? result.output : JSON.stringify(result.output, null, 2)}
-        </div>
-      </div>
+function InnerBanner({ agentName, onBack }: { agentName: string; onBack: () => void }) {
+  return (
+    <div className="absolute top-3 left-1/2 -translate-x-1/2 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-lg px-4 py-1.5 text-[11px] font-semibold backdrop-blur-sm">
+      Editing: {agentName}'s inner workflow
+      <button onClick={onBack} className="ml-3 text-amber-400 underline cursor-pointer hover:text-amber-200">
+        Back
+      </button>
+    </div>
+  );
+}
 
-      <div className="border-t border-border pt-2 mt-1">
-        <div className="text-[10px] text-text-dim mb-1.5">Node Results</div>
-        <div className="flex flex-col gap-1.5">
-          {result.nodeResults.map(nr => (
-            <div key={nr.nodeId} className="bg-bg border border-border rounded p-2">
-              <div className="flex items-center justify-between mb-0.5">
-                <span className="text-[11px] font-semibold text-text">{nr.label}</span>
-                <span className={`text-[9px] font-semibold uppercase ${
-                  nr.status === 'completed' ? 'text-green-400' :
-                  nr.status === 'skipped' ? 'text-text-dim' : 'text-red'
-                }`}>{nr.status}</span>
-              </div>
-              <div className="text-[10px] text-text-dim">{nr.nodeType} | {nr.durationMs}ms</div>
-              {nr.output && (
-                <div className="mt-1 text-[10px] text-text truncate">
-                  {typeof nr.output === 'string' ? nr.output.slice(0, 100) : JSON.stringify(nr.output).slice(0, 100)}
-                </div>
-              )}
-              {nr.error && <div className="mt-1 text-[10px] text-red">{nr.error}</div>}
-            </div>
-          ))}
-        </div>
+function RightPanel({ selectedNode, onUpdateConfig, onEnterAgent, result, error, isInner }: {
+  selectedNode: { id: string; data: WorkflowNodeData } | null;
+  onUpdateConfig: (nodeId: string, config: Record<string, unknown>) => void;
+  onEnterAgent?: (nodeId: string) => void;
+  result: WorkflowResult | null;
+  error: string | null;
+  isInner: boolean;
+}) {
+  if (selectedNode) {
+    return (
+      <NodeConfigPanel
+        nodeId={selectedNode.id}
+        data={selectedNode.data}
+        onUpdate={onUpdateConfig}
+        onEnterAgent={onEnterAgent}
+      />
+    );
+  }
+  if (result) return <ResultPanel result={result} />;
+  if (error) {
+    return (
+      <div className="p-3">
+        <div className="text-[11px] text-red font-semibold mb-1">Error</div>
+        <div className="text-[11px] text-red/80">{error}</div>
       </div>
+    );
+  }
+  return (
+    <div className="p-3 text-[11px] text-text-dim">
+      {isInner
+        ? 'Drag process nodes onto the canvas to build this agent\'s internal workflow.'
+        : 'Drag agent nodes onto the canvas. Double-click an agent to edit its inner workflow.'}
     </div>
   );
 }

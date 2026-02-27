@@ -1,4 +1,4 @@
-import { useCallback, useRef, useMemo } from 'react';
+import { useCallback, useRef, useEffect } from 'react';
 import {
   ReactFlow,
   Background,
@@ -12,6 +12,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { WorkflowNodeComponent } from './WorkflowNode';
+import { getDefaultConfig } from './graph-utils';
 import type { NodeTypeInfo, WorkflowNodeData, WorkflowGraph } from './types';
 
 const NODE_TYPES = { workflow: WorkflowNodeComponent };
@@ -22,8 +23,6 @@ interface Props {
   availableTypes: NodeTypeInfo[];
   onSelectNode?: (nodeId: string | null, data: WorkflowNodeData | null) => void;
   onDoubleClickAgent?: (nodeId: string) => void;
-  onGraphChange?: (graph: WorkflowGraph) => void;
-  /** expose imperative handle to parent for updateNodeConfig */
   onReady?: (api: CanvasApi) => void;
 }
 
@@ -38,12 +37,12 @@ export function WorkflowCanvas({
   availableTypes,
   onSelectNode,
   onDoubleClickAgent,
-  onGraphChange,
   onReady,
 }: Props) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState(defaultNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(defaultEdges);
+  const apiRef = useRef<CanvasApi | null>(null);
 
   const toGraph = useCallback((ns: Node[], es: Edge[]): WorkflowGraph => ({
     nodes: ns.map(n => ({
@@ -60,6 +59,23 @@ export function WorkflowCanvas({
       sourceHandle: e.sourceHandle ?? undefined,
     })),
   }), []);
+
+  const updateNodeConfig = useCallback((nodeId: string, config: Record<string, unknown>) => {
+    setNodes(nds => nds.map(n => {
+      if (n.id !== nodeId) return n;
+      const d = n.data as WorkflowNodeData;
+      const label = (config.agentName as string) || d.label;
+      return { ...n, data: { ...d, config, label } };
+    }));
+  }, [setNodes]);
+
+  const getGraph = useCallback(() => toGraph(nodes, edges), [nodes, edges, toGraph]);
+
+  useEffect(() => {
+    const api: CanvasApi = { updateNodeConfig, getGraph };
+    apiRef.current = api;
+    onReady?.(api);
+  }, [updateNodeConfig, getGraph, onReady]);
 
   const onConnect = useCallback((conn: Connection) => {
     setEdges(eds => addEdge({ ...conn, id: `e_${Date.now()}`, style: { stroke: '#555' }, animated: true }, eds));
@@ -106,23 +122,6 @@ export function WorkflowCanvas({
     setNodes(nds => [...nds, newNode]);
   }, [setNodes]);
 
-  const updateNodeConfig = useCallback((nodeId: string, config: Record<string, unknown>) => {
-    setNodes(nds => nds.map(n => {
-      if (n.id !== nodeId) return n;
-      const d = n.data as WorkflowNodeData;
-      const label = (config.agentName as string) || d.label;
-      return { ...n, data: { ...d, config, label } };
-    }));
-  }, [setNodes]);
-
-  const getGraph = useCallback(() => toGraph(nodes, edges), [nodes, edges, toGraph]);
-
-  const api = useMemo<CanvasApi>(() => ({ updateNodeConfig, getGraph }), [updateNodeConfig, getGraph]);
-
-  if (onReady) {
-    onReady(api);
-  }
-
   return (
     <div ref={wrapperRef} className="flex-1 h-full">
       <ReactFlow
@@ -146,48 +145,4 @@ export function WorkflowCanvas({
       </ReactFlow>
     </div>
   );
-}
-
-function getDefaultConfig(type: string): Record<string, unknown> {
-  switch (type) {
-    case 'start': return { variableName: 'input' };
-    case 'llm': return { systemPrompt: '', userPromptTemplate: '{{input}}' };
-    case 'agent': return { agentName: '', role: '', systemPrompt: '', innerWorkflow: null };
-    case 'code': return { code: 'return inputs;' };
-    case 'http': return { method: 'GET', urlTemplate: '' };
-    case 'condition': return { conditions: [], fallbackHandleId: '' };
-    case 'aggregate': return { strategy: 'merge' };
-    case 'end': return { outputTemplate: '' };
-    default: return {};
-  }
-}
-
-export function toReactFlowNodes(graph: WorkflowGraph, types: NodeTypeInfo[]): Node[] {
-  const typeMap = new Map(types.map(t => [t.type, t]));
-  return graph.nodes.map(n => {
-    const info = typeMap.get(n.type);
-    return {
-      id: n.id,
-      type: 'workflow',
-      position: n.position,
-      data: {
-        label: n.label,
-        nodeType: n.type,
-        config: n.config,
-        color: info?.color ?? '#666',
-        icon: info?.icon ?? '?',
-      } satisfies WorkflowNodeData,
-    };
-  });
-}
-
-export function toReactFlowEdges(graph: WorkflowGraph): Edge[] {
-  return graph.edges.map(e => ({
-    id: e.id,
-    source: e.source,
-    target: e.target,
-    sourceHandle: e.sourceHandle,
-    style: { stroke: '#555' },
-    animated: true,
-  }));
 }
