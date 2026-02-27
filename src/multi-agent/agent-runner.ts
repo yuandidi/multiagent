@@ -108,19 +108,28 @@ export function createAgentExecuteFn(
  */
 export async function classifyInput(
   classifier: AgentConfig,
-  routeKeys: string[],
+  routes: Record<string, AgentConfig>,
   input: string,
   deps: TeamRunDeps,
 ): Promise<{ selectedRoute: string; output: string; tokens: number }> {
   const log = deps.logger.child(classifier.name);
+  const routeKeys = Object.keys(routes);
+
+  const routeDescriptions = routeKeys.map(key => {
+    const agent = routes[key];
+    return `- "${key}": ${agent.role}${agent.systemPrompt ? ` — ${agent.systemPrompt.slice(0, 80)}` : ''}`;
+  });
 
   const systemPrompt = [
     classifier.systemPrompt,
     '',
-    '可选的专家路由:',
-    ...routeKeys.map(k => `- ${k}`),
+    '## 可选路由及其职责描述:',
+    ...routeDescriptions,
     '',
-    '请仅回复上述路由名称之一，不要添加任何其他内容。',
+    '## 规则:',
+    '1. 分析用户消息的核心意图，与上述每个路由的职责描述进行匹配',
+    '2. 选择职责最匹配的路由',
+    '3. 仅输出路由名称（引号内的部分），不要输出任何其他内容',
   ].join('\n');
 
   const start = Date.now();
@@ -134,7 +143,10 @@ export async function classifyInput(
   });
 
   const output = result.message.content.trim();
-  const selectedRoute = routeKeys.find(k => output.includes(k)) || routeKeys[0];
+  const selectedRoute =
+    routeKeys.find(k => output === k) ||
+    routeKeys.find(k => output.includes(k)) ||
+    routeKeys[0];
 
   log.info('Classification completed', {
     selectedRoute,

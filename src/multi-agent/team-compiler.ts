@@ -143,7 +143,7 @@ function compileRouter(
     execute: async () => {
       const { selectedRoute, output, tokens } = await classifyInput(
         strategy.classifier,
-        routeKeys,
+        strategy.routes,
         teamInput,
         deps,
       );

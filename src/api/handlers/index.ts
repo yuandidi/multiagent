@@ -2,7 +2,6 @@ export { createAgentHandlers } from './agent.handler';
 export { createAppHandlers } from './app.handler';
 export { createConversationHandlers } from './conversation.handler';
 export { createDAGHandlers } from './dag.handler';
-export { createDashboardHandlers } from './dashboard.handler';
 export { createHealthHandlers } from './health.handler';
 export { createKnowledgeHandlers } from './knowledge.handler';
 export { createMetricsHandlers } from './metrics.handler';

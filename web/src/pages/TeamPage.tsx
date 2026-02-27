@@ -56,7 +56,23 @@ export function TeamPage() {
     setAgents(prev => prev.map(a => a.id === id ? { ...a, ...patch } : a));
   }, []);
 
+  const validate = useCallback((): string | null => {
+    if (!input.trim()) return '请输入任务内容';
+    for (const a of agents) {
+      if (!a.name.trim()) return `有 Agent 缺少 name`;
+      if (!a.prompt.trim()) return `Agent "${a.name}" 缺少 System Prompt`;
+    }
+    if (strategy === 'router') {
+      const withKey = agents.filter(a => a.routeKey.trim());
+      if (withKey.length === 0) return '至少需要一个 Agent 设置 Route Key';
+    }
+    return null;
+  }, [agents, strategy, input]);
+
   const run = useCallback(async () => {
+    const err = validate();
+    if (err) { setError(err); return; }
+
     setRunning(true);
     setError(null);
     setResult(null);
@@ -69,7 +85,8 @@ export function TeamPage() {
     if (strategy === 'router') {
       const routes: Record<string, unknown> = {};
       agents.forEach(a => {
-        if (a.routeKey) routes[a.routeKey] = { name: a.name, role: a.role, systemPrompt: a.prompt };
+        const key = a.routeKey.trim() || a.name;
+        routes[key] = { name: a.name, role: a.role, systemPrompt: a.prompt };
       });
       payload = {
         name: 'team-ui', input,
@@ -94,7 +111,7 @@ export function TeamPage() {
     } finally {
       setRunning(false);
     }
-  }, [strategy, agents, classifier, input]);
+  }, [strategy, agents, classifier, input, validate]);
 
   return (
     <div className="flex h-full">

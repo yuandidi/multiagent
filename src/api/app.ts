@@ -7,7 +7,6 @@ import { createHealthHandlers } from './handlers/health.handler';
 import { createAgentHandlers } from './handlers/agent.handler';
 import { createToolHandlers } from './handlers/tool.handler';
 import { createMetricsHandlers } from './handlers/metrics.handler';
-import { createDashboardHandlers } from './handlers/dashboard.handler';
 import { createSSEHandler } from './handlers/sse.handler';
 import { createDAGHandlers } from './handlers/dag.handler';
 import { createUserHandlers } from './handlers/user.handler';
@@ -38,8 +37,6 @@ export function createApp(options?: ContainerOptions) {
   const metrics = createMetricsHandlers({ costAnalyzer: container.costAnalyzer, logger: container.logger });
   const dag = createDAGHandlers();
   const sse = createSSEHandler(container.eventBus);
-  const dashboard = createDashboardHandlers();
-
   // 平台 API（跳过原有 API Key 认证，后续用自己的 session 鉴权）
   const user = createUserHandlers();
   const workspace = createWorkspaceHandlers();
@@ -120,12 +117,6 @@ export function createApp(options?: ContainerOptions) {
 
   // SSE 实时事件流
   router.get('/api/events', sse.stream, { skipMiddleware: true });
-
-  // UI
-  router.get('/', dashboard.servePlatform, { skipMiddleware: true });
-  router.get('/debug', dashboard.serve, { skipMiddleware: true });
-  router.get('/workflow', dashboard.serveWorkflowEditor, { skipMiddleware: true });
-  router.get('/team', dashboard.serveTeam, { skipMiddleware: true });
 
   return { router, container };
 }
