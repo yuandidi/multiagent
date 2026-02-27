@@ -17,6 +17,7 @@ export function createDashboardHandlers() {
   const dashboardPath = path.join(__dirname, '../../ui/dashboard.html');
   const platformPath = path.join(__dirname, '../../ui/platform.html');
   const workflowEditorPath = path.join(__dirname, '../../ui/workflow-editor.html');
+  const teamPath = path.join(__dirname, '../../ui/team.html');
 
   return {
     async serve({ res }: RouteContext): Promise<void> {
@@ -29,6 +30,10 @@ export function createDashboardHandlers() {
 
     async serveWorkflowEditor({ res }: RouteContext): Promise<void> {
       serveHtml(workflowEditorPath, res);
+    },
+
+    async serveTeam({ res }: RouteContext): Promise<void> {
+      serveHtml(teamPath, res);
     },
   };
 }

@@ -125,6 +125,7 @@ export function createApp(options?: ContainerOptions) {
   router.get('/', dashboard.servePlatform, { skipMiddleware: true });
   router.get('/debug', dashboard.serve, { skipMiddleware: true });
   router.get('/workflow', dashboard.serveWorkflowEditor, { skipMiddleware: true });
+  router.get('/team', dashboard.serveTeam, { skipMiddleware: true });
 
   return { router, container };
 }
