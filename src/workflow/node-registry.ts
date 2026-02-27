@@ -1,5 +1,4 @@
-import { WorkflowNodeType } from '../types';
-import { NodeHandler } from './node-handlers';
+import { WorkflowNodeType, NodeHandler } from '../types';
 
 /**
  * 节点处理器注册表 — 单一职责：注册 + 查找

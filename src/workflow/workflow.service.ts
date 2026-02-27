@@ -5,9 +5,9 @@ import {
   WorkflowNodeResult,
   TaskStatus,
   ModelProvider,
+  NodeHandlerContext,
 } from '../types';
 import { compileWorkflow } from './compiler';
-import { NodeHandlerContext } from './node-handlers';
 import { executeDAG } from '../dag/dag-executor';
 import { Logger } from '../observability/logger';
 

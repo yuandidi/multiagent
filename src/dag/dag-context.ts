@@ -92,6 +92,10 @@ export class DAGContext {
     this.getState(nodeId).status = TaskStatus.SKIPPED;
   }
 
+  isSkipped(nodeId: string): boolean {
+    return this.getState(nodeId).status === TaskStatus.SKIPPED;
+  }
+
   /**
    * 构建最终结果
    */

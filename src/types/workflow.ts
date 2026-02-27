@@ -167,3 +167,37 @@ export interface WorkflowExecutionResult {
   nodeResults: WorkflowNodeResult[];
   totalDurationMs: number;
 }
+
+// ─── 节点处理器契约 ───
+
+import { Logger } from '../observability/logger';
+
+/** 节点处理器的执行签名 */
+export type NodeHandler = (
+  node: WorkflowNode,
+  inputs: Record<string, unknown>,
+  context: NodeHandlerContext,
+) => Promise<unknown>;
+
+/** 节点处理器的运行时上下文（由 WorkflowService 注入） */
+export interface NodeHandlerContext {
+  callLLM: (options: {
+    model?: string;
+    systemPrompt: string;
+    userMessage: string;
+    temperature?: number;
+    maxTokens?: number;
+  }) => Promise<string>;
+  logger: Logger;
+}
+
+// ─── 条件分支结果（消除魔法属性） ───
+
+/** Condition 节点的类型安全返回值 */
+export interface ConditionResult {
+  kind: 'condition';
+  matchedHandle: string | null;
+  value: Record<string, unknown>;
+  /** 编译器填充：应被跳过的下游节点 ID 列表 */
+  skipTargets?: string[];
+}

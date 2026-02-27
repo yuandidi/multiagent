@@ -50,6 +50,10 @@ function classifyNodes(layer: string[], context: DAGContext): { executable: stri
   const skipped: string[] = [];
 
   for (const id of layer) {
+    if (context.isSkipped(id)) {
+      // 已被条件分支标记为跳过
+      continue;
+    }
     if (context.areDependenciesMet(id)) {
       executable.push(id);
     } else {
@@ -68,6 +72,16 @@ async function executeNode(nodeId: string, context: DAGContext, log: Logger): Pr
 
   if (result.success) {
     context.markCompleted(nodeId, result.result);
+
+    // 支持条件分支：节点可通过 skipTargets 声明应跳过的下游节点
+    const skipTargets = extractSkipTargets(result.result);
+    if (skipTargets.length > 0) {
+      for (const targetId of skipTargets) {
+        context.markSkipped(targetId);
+        log.info('Node skip (condition branch)', { nodeId: targetId, decidedBy: nodeId });
+      }
+    }
+
     log.info('Node completed', {
       nodeId,
       durationMs: result.durationMs,
@@ -82,4 +96,11 @@ async function executeNode(nodeId: string, context: DAGContext, log: Logger): Pr
       durationMs: result.durationMs,
     });
   }
+}
+
+/** 从节点结果中提取 skipTargets（通用 DAG 级能力，不依赖 Workflow 类型） */
+function extractSkipTargets(result: unknown): string[] {
+  if (result == null || typeof result !== 'object') return [];
+  const targets = (result as Record<string, unknown>).skipTargets;
+  return Array.isArray(targets) ? targets : [];
 }

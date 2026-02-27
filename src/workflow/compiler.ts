@@ -1,7 +1,12 @@
-import { TaskNodeConfig } from '../types';
-import { WorkflowGraph, WorkflowNode, WorkflowEdge } from '../types';
+import {
+  TaskNodeConfig,
+  WorkflowGraph,
+  WorkflowNode,
+  WorkflowEdge,
+  NodeHandlerContext,
+  ConditionResult,
+} from '../types';
 import { getNodeHandler } from './node-registry';
-import { NodeHandlerContext } from './node-handlers';
 import { Logger } from '../observability/logger';
 
 /**
@@ -73,17 +78,11 @@ function createExecuteFn(
 
     const result = await handler(node, inputs, ctx);
 
-    // 条件节点：标记不匹配的下游分支，让 DAGContext 跳过它们
-    if (node.type === 'condition' && result && typeof result === 'object') {
-      const condResult = result as Record<string, unknown>;
-      if (condResult.__conditionResult) {
-        const matchedHandle = condResult.matchedHandle;
-        const edges = outgoingEdges.get(node.id) || [];
-
-        condResult.__skipTargets = edges
-          .filter(e => e.sourceHandle !== matchedHandle)
-          .map(e => e.target);
-      }
+    if (node.type === 'condition' && isConditionResult(result)) {
+      const edges = outgoingEdges.get(node.id) || [];
+      result.skipTargets = edges
+        .filter(e => e.sourceHandle !== result.matchedHandle)
+        .map(e => e.target);
     }
 
     return result;
@@ -108,4 +107,8 @@ function buildOutgoingEdges(edges: WorkflowEdge[]): Map<string, WorkflowEdge[]> 
     map.set(edge.source, list);
   }
   return map;
+}
+
+function isConditionResult(value: unknown): value is ConditionResult {
+  return value != null && typeof value === 'object' && (value as ConditionResult).kind === 'condition';
 }

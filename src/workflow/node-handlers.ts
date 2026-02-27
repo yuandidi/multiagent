@@ -2,37 +2,19 @@
  * 工作流节点处理器实现
  *
  * 职责：每种节点类型的执行逻辑（纯业务）
- * 注册表职责在 node-registry.ts 中
+ * 类型契约在 types/workflow.ts，注册表在 node-registry.ts
  */
 import {
-  WorkflowNode,
   LLMNodeConfig,
   HTTPNodeConfig,
   CodeNodeConfig,
   ConditionNodeConfig,
   AggregateNodeConfig,
   EndNodeConfig,
+  ConditionResult,
 } from '../types';
-import { renderTemplate } from './template';
-import { Logger } from '../observability/logger';
+import { renderTemplate, flattenInputs } from './template';
 import { registerNodeHandler } from './node-registry';
-
-export type NodeHandler = (
-  node: WorkflowNode,
-  inputs: Record<string, unknown>,
-  context: NodeHandlerContext,
-) => Promise<unknown>;
-
-export interface NodeHandlerContext {
-  callLLM: (options: {
-    model?: string;
-    systemPrompt: string;
-    userMessage: string;
-    temperature?: number;
-    maxTokens?: number;
-  }) => Promise<string>;
-  logger: Logger;
-}
 
 // ─── Start 节点 ───
 
@@ -173,7 +155,8 @@ registerNodeHandler('condition', async (node, inputs, ctx) => {
       const result = evalFn(flatInputs);
       if (result) {
         ctx.logger.info('Condition matched', { nodeId: node.id, label: cond.label, handleId: cond.handleId });
-        return { __conditionResult: true, matchedHandle: cond.handleId, value: flatInputs };
+        const condResult: ConditionResult = { kind: 'condition', matchedHandle: cond.handleId, value: flatInputs };
+        return condResult;
       }
     } catch (err) {
       ctx.logger.error('Condition expression error', {
@@ -186,11 +169,12 @@ registerNodeHandler('condition', async (node, inputs, ctx) => {
   }
 
   ctx.logger.info('Condition fallback', { nodeId: node.id, fallback: config.fallbackHandleId });
-  return {
-    __conditionResult: true,
+  const fallback: ConditionResult = {
+    kind: 'condition',
     matchedHandle: config.fallbackHandleId ?? null,
     value: flatInputs,
   };
+  return fallback;
 });
 
 // ─── Aggregate 节点 ───
@@ -239,18 +223,3 @@ registerNodeHandler('end', async (node, inputs, ctx) => {
 
   return output;
 });
-
-// ─── 工具函数 ───
-
-export function flattenInputs(inputs: Record<string, unknown>): Record<string, unknown> {
-  const flat: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(inputs)) {
-    flat[key] = value;
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      for (const [subKey, subValue] of Object.entries(value as Record<string, unknown>)) {
-        flat[`${key}.${subKey}`] = subValue;
-      }
-    }
-  }
-  return flat;
-}
