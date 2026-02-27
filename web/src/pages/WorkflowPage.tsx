@@ -4,6 +4,8 @@ import { toReactFlowNodes, toReactFlowEdges } from '../components/workflow/graph
 import { NodePalette } from '../components/workflow/NodePalette';
 import { NodeConfigPanel } from '../components/workflow/NodeConfigPanel';
 import { ResultPanel } from '../components/workflow/ResultPanel';
+import { GeneratePanel } from '../components/workflow/GeneratePanel';
+import { SavedWorkflowPanel } from '../components/workflow/SavedWorkflowPanel';
 import { post } from '../lib/api';
 import {
   OUTER_NODE_TYPES,
@@ -56,8 +58,76 @@ export function WorkflowPage() {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<WorkflowResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [graphVersion, setGraphVersion] = useState(0);
+
+  const [generating, setGenerating] = useState(false);
+
+  const [activeWorkflowId, setActiveWorkflowId] = useState<string | null>(null);
+  const [activeWorkflowName, setActiveWorkflowName] = useState<string | null>(null);
 
   const canvasApiRef = useRef<CanvasApi | null>(null);
+
+  const handleLoadSaved = useCallback((id: string, name: string, graph: WorkflowGraph) => {
+    setOuterGraph(graph);
+    setGraphVersion(v => v + 1);
+    setEditingAgent(null);
+    setSelectedNode(null);
+    setResult(null);
+    setError(null);
+    setActiveWorkflowId(id);
+    setActiveWorkflowName(name);
+  }, []);
+
+  const handleGenerate = useCallback(async (task: string) => {
+    setGenerating(true);
+    setError(null);
+    setResult(null);
+    setEditingAgent(null);
+    setSelectedNode(null);
+
+    try {
+      const res = await post<{ graph: WorkflowGraph }>(
+        '/api/workflow/generate-agents',
+        { task },
+      );
+
+      setOuterGraph(res.graph);
+      setGraphVersion(v => v + 1);
+      setActiveWorkflowId(null);
+      setActiveWorkflowName(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGenerating(false);
+    }
+  }, []);
+
+  const handleGenerateInner = useCallback(async (taskContext: string) => {
+    if (!editingAgent) return;
+
+    const outerNode = outerGraph.nodes.find(n => n.id === editingAgent.nodeId);
+    const config = outerNode?.config as Record<string, unknown> | undefined;
+    const agentName = (config?.agentName as string) || editingAgent.agentName;
+    const role = (config?.role as string) || '';
+    const systemPrompt = (config?.systemPrompt as string) || '';
+
+    setGenerating(true);
+    setError(null);
+
+    try {
+      const res = await post<{ graph: WorkflowGraph }>(
+        '/api/workflow/generate-inner',
+        { agentName, role, systemPrompt, taskContext },
+      );
+
+      setEditingAgent(prev => prev ? { ...prev, innerGraph: res.graph } : null);
+      setGraphVersion(v => v + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGenerating(false);
+    }
+  }, [editingAgent, outerGraph]);
 
   const onSelectNode = useCallback((id: string | null, data: WorkflowNodeData | null) => {
     setSelectedNode(id && data ? { id, data } : null);
@@ -136,9 +206,27 @@ export function WorkflowPage() {
 
   return (
     <div className="flex h-full">
-      {/* Left sidebar: palette + run */}
-      <div className="w-[180px] border-r border-border flex flex-col shrink-0 bg-surface overflow-y-auto">
+      {/* Left sidebar: generate + palette + run */}
+      <div className="w-[200px] border-r border-border flex flex-col shrink-0 bg-surface overflow-y-auto">
         <Breadcrumb isInner={isInner} agentName={editingAgent?.agentName} onBack={exitAgent} />
+        {!isInner && <GeneratePanel onGenerate={handleGenerate} generating={generating} mode="outer" />}
+        {isInner && (
+          <GeneratePanel
+            onGenerate={handleGenerateInner}
+            generating={generating}
+            mode="inner"
+            agentName={editingAgent?.agentName}
+          />
+        )}
+        {!isInner && (
+          <SavedWorkflowPanel
+            currentGraph={canvasApiRef.current?.getGraph() ?? outerGraph}
+            onLoad={handleLoadSaved}
+            activeId={activeWorkflowId}
+            activeName={activeWorkflowName}
+            onActiveCleared={() => { setActiveWorkflowId(null); setActiveWorkflowName(null); }}
+          />
+        )}
         <NodePalette nodeTypes={currentTypes} />
         <RunPanel input={input} onInputChange={setInput} onRun={run} running={running} />
       </div>
@@ -146,7 +234,7 @@ export function WorkflowPage() {
       {/* Canvas */}
       <div className="flex-1 relative">
         <WorkflowCanvas
-          key={isInner ? `inner_${editingAgent.nodeId}` : 'outer'}
+          key={isInner ? `inner_${editingAgent.nodeId}_${graphVersion}` : `outer_${graphVersion}`}
           defaultNodes={rfNodes}
           defaultEdges={rfEdges}
           availableTypes={currentTypes}

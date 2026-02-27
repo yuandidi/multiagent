@@ -44,7 +44,7 @@ export const appService = {
         icon: input.icon,
         type: input.type ?? AppType.CHAT,
         modelProvider: input.modelProvider ?? 'gemini',
-        modelName: input.modelName ?? 'gemini-3-flash-preview',
+        modelName: input.modelName ?? process.env.DASHSCOPE_MODEL ?? 'qwen-plus',
         temperature: input.temperature ?? 0.7,
         maxTokens: input.maxTokens ?? 4096,
         systemPrompt: input.systemPrompt ?? '你是一个有用的智能助手。',

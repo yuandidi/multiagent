@@ -198,6 +198,19 @@ model DocumentSegment {
 }
 
 // ============================================================
+//  独立保存的工作流（不绑定 App，方便快速保存 & 加载）
+// ============================================================
+
+model SavedWorkflow {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  graph       String   // JSON: WorkflowGraph
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// ============================================================
 //  对话与消息
 // ============================================================
 

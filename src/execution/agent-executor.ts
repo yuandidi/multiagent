@@ -111,7 +111,7 @@ export class AgentExecutor {
     const messages = await this.memory.getMessages(sessionId);
 
     const modelResponse = await this.model.generate({
-      model: this.config.modelName || 'gemini-3-flash-preview',
+      model: this.config.modelName || process.env.DASHSCOPE_MODEL || 'qwen-plus',
       messages,
       tools: this.toolRegistry.toGeminiTools(),
     });
@@ -147,7 +147,7 @@ export class AgentExecutor {
 
     const messages = await this.memory.getMessages(sessionId);
     const stream = this.model.generateStream!({
-      model: this.config.modelName || 'gemini-3-flash-preview',
+      model: this.config.modelName || process.env.DASHSCOPE_MODEL || 'qwen-plus',
       messages,
       tools: this.toolRegistry.toGeminiTools(),
     });

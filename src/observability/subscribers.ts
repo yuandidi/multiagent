@@ -108,7 +108,8 @@ export function connectTracer(bus: EventBus, tracer: ExecutionTracer): void {
 export function connectCostAnalyzer(bus: EventBus, analyzer: CostAnalyzer): void {
   bus.on('agent:model_reply', ({ sessionId, tokens }) => {
     if (tokens) {
-      analyzer.recordTokenUsage(sessionId, 'gemini-3-flash-preview', Math.floor(tokens * 0.7), Math.ceil(tokens * 0.3));
+      const model = process.env.DASHSCOPE_MODEL || 'qwen-plus';
+      analyzer.recordTokenUsage(sessionId, model, Math.floor(tokens * 0.7), Math.ceil(tokens * 0.3));
     }
     analyzer.recordStep();
   });

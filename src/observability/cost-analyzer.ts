@@ -1,5 +1,6 @@
 import { TokenSnapshot, AggregatedMetrics } from '../types';
 
+// 定价单位：USD per 1M tokens
 const MODEL_PRICING: Record<string, { input: number; output: number }> = {
   'gemini-3-flash-preview':  { input: 0.10,  output: 0.40  },
   'gemini-1.5-flash':        { input: 0.075, output: 0.30  },
@@ -7,6 +8,11 @@ const MODEL_PRICING: Record<string, { input: number; output: number }> = {
   'gpt-4o':                  { input: 2.50,  output: 10.00 },
   'gpt-4o-mini':             { input: 0.15,  output: 0.60  },
   'claude-3.5-sonnet':       { input: 3.00,  output: 15.00 },
+  // 阿里百炼 DashScope 系列（按 ¥ 转 USD，约 1:7.2）
+  'qwen-plus':               { input: 0.11,  output: 0.42  },
+  'qwen-max':                { input: 0.56,  output: 1.67  },
+  'qwen-turbo':              { input: 0.04,  output: 0.17  },
+  'qwen-long':               { input: 0.07,  output: 0.28  },
   'mock':                    { input: 0,     output: 0     },
 };
 

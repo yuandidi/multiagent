@@ -128,7 +128,7 @@ function createLLMCaller(model: ModelProvider) {
         { role: 'system', content: options.systemPrompt },
         { role: 'user', content: options.userMessage },
       ],
-      model: options.model || 'gemini-3-flash-preview',
+      model: options.model || process.env.DASHSCOPE_MODEL || 'qwen-plus',
       temperature: options.temperature,
       maxTokens: options.maxTokens,
     });

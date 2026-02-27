@@ -3,6 +3,7 @@ dotenv.config();
 
 import { Permission, LogLevel, ModelProvider } from '../types';
 import { GeminiProvider } from '../model/gemini.provider';
+import { OpenAICompatibleProvider } from '../model/openai-compatible.provider';
 import { InMemoryStore } from '../memory/in-memory.store';
 import { DefaultToolRegistry } from '../tool/registry';
 import { createToolExecutor } from '../tool/executor';
@@ -52,7 +53,7 @@ export function createContainer(options: ContainerOptions = {}): Container {
   connectTracer(eventBus, tracer);
   connectCostAnalyzer(eventBus, costAnalyzer);
 
-  const model: ModelProvider = options.modelProvider ?? new GeminiProvider(undefined, logger);
+  const model: ModelProvider = options.modelProvider ?? createModelProvider(logger);
 
   // 记忆层
   const memory = new InMemoryStore();
@@ -94,4 +95,38 @@ export function createContainer(options: ContainerOptions = {}): Container {
   const workflowService = createWorkflowService({ model, logger });
 
   return { model, memory, toolRegistry, toolExecutor, gate, eventBus, logger, tracer, costAnalyzer, knowledgeService, workflowService };
+}
+
+function createModelProvider(logger: Logger): ModelProvider {
+  const provider = process.env.MODEL_PROVIDER || 'gemini';
+
+  switch (provider) {
+    case 'dashscope': {
+      const apiKey = process.env.DASHSCOPE_API_KEY;
+      if (!apiKey) throw new Error('缺少 DASHSCOPE_API_KEY');
+      return new OpenAICompatibleProvider({
+        apiKey,
+        baseUrl: process.env.DASHSCOPE_BASE_URL || 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        defaultModel: process.env.DASHSCOPE_MODEL || 'qwen-plus',
+        providerName: 'dashscope',
+        logger,
+      });
+    }
+    case 'custom': {
+      const apiKey = process.env.CUSTOM_API_KEY;
+      if (!apiKey) throw new Error('缺少 CUSTOM_API_KEY');
+      const baseUrl = process.env.CUSTOM_BASE_URL;
+      if (!baseUrl) throw new Error('缺少 CUSTOM_BASE_URL');
+      return new OpenAICompatibleProvider({
+        apiKey,
+        baseUrl,
+        defaultModel: process.env.CUSTOM_MODEL || 'gpt-4o',
+        providerName: process.env.CUSTOM_PROVIDER_NAME || 'custom',
+        logger,
+      });
+    }
+    case 'gemini':
+    default:
+      return new GeminiProvider(undefined, logger);
+  }
 }
