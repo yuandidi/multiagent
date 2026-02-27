@@ -731,6 +731,13 @@ a:hover { text-decoration: underline; }
         </div>
       </div>
       <div class="nav-section">
+        <div class="nav-section-title">Build</div>
+        <div class="nav-item" onclick="window.open('/workflow','_blank')" data-nav="workflow">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="6" r="3"/><circle cx="19" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M5 9v3a4 4 0 004 4h2M19 9v3a4 4 0 01-4 4h-2"/></svg>
+          Workflow Editor
+        </div>
+      </div>
+      <div class="nav-section">
         <div class="nav-section-title">Runtime</div>
         <div class="nav-item" onclick="navigate('metrics')" data-nav="metrics">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
@@ -1051,6 +1058,21 @@ async function renderStudio(appId) {
         </div>
       </div>
       <div class="studio-preview">
+        ${app.type === 'WORKFLOW' ? `
+        <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:16px;">
+          <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="var(--text-tertiary)" stroke-width="1.5"><circle cx="5" cy="6" r="3"/><circle cx="19" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M5 9v3a4 4 0 004 4h2M19 9v3a4 4 0 01-4 4h-2"/></svg>
+          <div style="color:var(--text-secondary);font-size:14px;">这是一个工作流型应用</div>
+          <button class="btn btn-accent" onclick="window.open('/workflow','_blank')">打开工作流编辑器</button>
+          <div style="margin-top:24px;width:100%;max-width:400px;">
+            <div style="font-size:12px;color:var(--text-tertiary);margin-bottom:8px;">快速测试工作流</div>
+            <div style="display:flex;gap:8px;">
+              <input class="form-input" id="wf-test-input" placeholder="输入测试内容..." style="flex:1">
+              <button class="btn btn-secondary btn-sm" onclick="testWorkflow()">运行</button>
+            </div>
+            <pre id="wf-test-result" style="margin-top:12px;background:var(--bg-root);border:1px solid var(--border);border-radius:6px;padding:12px;font-size:11px;color:var(--text-secondary);display:none;max-height:300px;overflow:auto;white-space:pre-wrap;"></pre>
+          </div>
+        </div>
+        ` : `
         <div class="chat-panel">
           <div class="chat-header">
             <span>Preview — ${app.name}</span>
@@ -1067,6 +1089,7 @@ async function renderStudio(appId) {
             <button class="btn btn-accent btn-sm" onclick="sendChatMessage()">Send</button>
           </div>
         </div>
+        `}
       </div>
     </div>`;
 
@@ -1187,6 +1210,47 @@ async function sendChatMessage() {
   } catch (err) {
     aiBubble.textContent = `Network error: ${err.message}`;
     aiBubble.classList.remove('stream-cursor');
+  }
+}
+
+// ========== Workflow Test ==========
+async function testWorkflow() {
+  const input = document.getElementById('wf-test-input').value.trim();
+  if (!input) return;
+
+  const resultEl = document.getElementById('wf-test-result');
+  resultEl.style.display = 'block';
+  resultEl.textContent = '运行中...';
+  resultEl.style.color = 'var(--warning)';
+
+  try {
+    const res = await fetch(`${API}/api/apps/${state.currentApp.id}/workflow/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input }),
+    });
+    const data = await res.json();
+
+    if (data.error) throw new Error(data.error);
+
+    const lines = [];
+    lines.push(data.success ? '✓ 执行成功' : '✗ 执行失败');
+    lines.push(`耗时: ${(data.totalDurationMs / 1000).toFixed(2)}s`);
+    lines.push('');
+    for (const nr of (data.nodeResults || [])) {
+      const output = typeof nr.output === 'string' ? nr.output : JSON.stringify(nr.output, null, 2);
+      lines.push(`[${nr.status}] ${nr.label} (${nr.nodeType}) - ${nr.durationMs}ms`);
+      lines.push(`  → ${output.slice(0, 200)}`);
+    }
+    lines.push('');
+    lines.push('=== 最终输出 ===');
+    lines.push(typeof data.output === 'string' ? data.output : JSON.stringify(data.output, null, 2));
+
+    resultEl.textContent = lines.join('\n');
+    resultEl.style.color = data.success ? 'var(--success)' : 'var(--error)';
+  } catch (err) {
+    resultEl.textContent = '错误: ' + err.message;
+    resultEl.style.color = 'var(--error)';
   }
 }
 

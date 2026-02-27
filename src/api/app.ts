@@ -16,6 +16,7 @@ import { createAppHandlers } from './handlers/app.handler';
 import { createConversationHandlers } from './handlers/conversation.handler';
 import { createPlatformChatHandlers } from './handlers/platform-chat.handler';
 import { createKnowledgeHandlers } from './handlers/knowledge.handler';
+import { createWorkflowHandlers } from './handlers/workflow.handler';
 
 export function createApp(options?: ContainerOptions) {
   const container = createContainer(options);
@@ -44,6 +45,10 @@ export function createApp(options?: ContainerOptions) {
   const app = createAppHandlers();
   const conversation = createConversationHandlers();
   const platformChat = createPlatformChatHandlers(container.eventBus, container.logger, container.knowledgeService);
+  const workflow = createWorkflowHandlers({
+    workflowService: container.workflowService,
+    logger: container.logger,
+  });
   const knowledge = createKnowledgeHandlers({
     knowledgeService: container.knowledgeService,
     logger: container.logger,
@@ -95,6 +100,12 @@ export function createApp(options?: ContainerOptions) {
   router.delete('/api/documents/:id', knowledge.deleteDocument, { skipMiddleware: true });
   router.post('/api/knowledge/retrieve', knowledge.retrieve, { skipMiddleware: true });
 
+  // 工作流
+  router.post('/api/workflow/run', workflow.run, { skipMiddleware: true });
+  router.post('/api/apps/:appId/workflow/run', workflow.runAppWorkflow, { skipMiddleware: true });
+  router.put('/api/apps/:appId/workflow', workflow.saveWorkflow, { skipMiddleware: true });
+  router.get('/api/apps/:appId/workflow', workflow.getWorkflow, { skipMiddleware: true });
+
   // 平台对话（核心闭环 — App 驱动的流式聊天）
   router.post('/api/apps/:appId/chat', platformChat.chat, { skipMiddleware: true });
 
@@ -104,6 +115,7 @@ export function createApp(options?: ContainerOptions) {
   // UI
   router.get('/', dashboard.servePlatform, { skipMiddleware: true });
   router.get('/debug', dashboard.serve, { skipMiddleware: true });
+  router.get('/workflow', dashboard.serveWorkflowEditor, { skipMiddleware: true });
 
   return { router, container };
 }

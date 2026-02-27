@@ -10,4 +10,5 @@ export { createPlatformChatHandlers } from './platform-chat.handler';
 export { createSSEHandler } from './sse.handler';
 export { createToolHandlers } from './tool.handler';
 export { createUserHandlers } from './user.handler';
+export { createWorkflowHandlers } from './workflow.handler';
 export { createWorkspaceHandlers } from './workspace.handler';

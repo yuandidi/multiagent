@@ -17,6 +17,7 @@ import { ExecutionTracer } from '../observability/tracer';
 import { CostAnalyzer } from '../observability/cost-analyzer';
 import { connectLogger, connectTracer, connectCostAnalyzer } from '../observability/subscribers';
 import { GeminiEmbeddingProvider, InMemoryVectorStore, RecursiveTextSplitter, createKnowledgeService, KnowledgeService } from '../knowledge';
+import { createWorkflowService, WorkflowService } from '../workflow';
 
 export interface Container {
   model: ModelProvider;
@@ -29,6 +30,7 @@ export interface Container {
   tracer: ExecutionTracer;
   costAnalyzer: CostAnalyzer;
   knowledgeService: KnowledgeService;
+  workflowService: WorkflowService;
 }
 
 export interface ContainerOptions {
@@ -88,5 +90,8 @@ export function createContainer(options: ContainerOptions = {}): Container {
     logger,
   });
 
-  return { model, memory, toolRegistry, toolExecutor, gate, eventBus, logger, tracer, costAnalyzer, knowledgeService };
+  // 工作流引擎（注入已有的 ModelProvider，避免每次执行都创建新实例）
+  const workflowService = createWorkflowService({ model, logger });
+
+  return { model, memory, toolRegistry, toolExecutor, gate, eventBus, logger, tracer, costAnalyzer, knowledgeService, workflowService };
 }
