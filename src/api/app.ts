@@ -16,8 +16,6 @@ import { createConversationHandlers } from './handlers/conversation.handler';
 import { createPlatformChatHandlers } from './handlers/platform-chat.handler';
 import { createKnowledgeHandlers } from './handlers/knowledge.handler';
 import { createWorkflowHandlers } from './handlers/workflow.handler';
-import { createTeamHandlers } from './handlers/team.handler';
-
 export function createApp(options?: ContainerOptions) {
   const container = createContainer(options);
   const router = new Router();
@@ -51,12 +49,6 @@ export function createApp(options?: ContainerOptions) {
     knowledgeService: container.knowledgeService,
     logger: container.logger,
   });
-  const team = createTeamHandlers({
-    model: container.model,
-    logger: container.logger,
-    eventBus: container.eventBus,
-  });
-
   // ========== Agent Runtime API（需要 API Key 认证）==========
   router.get('/api/health', health.check);
   router.post('/api/agent/run', agent.run);
@@ -102,9 +94,6 @@ export function createApp(options?: ContainerOptions) {
   router.get('/api/datasets/:datasetId/documents', knowledge.listDocuments, { skipMiddleware: true });
   router.delete('/api/documents/:id', knowledge.deleteDocument, { skipMiddleware: true });
   router.post('/api/knowledge/retrieve', knowledge.retrieve, { skipMiddleware: true });
-
-  // Multi-Agent Team
-  router.post('/api/team/run', team.run, { skipMiddleware: true });
 
   // 工作流
   router.post('/api/workflow/run', workflow.run, { skipMiddleware: true });

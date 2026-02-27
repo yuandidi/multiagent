@@ -11,8 +11,11 @@ import {
   ConditionNodeConfig,
   AggregateNodeConfig,
   EndNodeConfig,
+  AgentNodeConfig,
   ConditionResult,
 } from '../types';
+import { compileWorkflow } from './compiler';
+import { executeDAG } from '../dag/dag-executor';
 import { renderTemplate, flattenInputs } from './template';
 import { registerNodeHandler } from './node-registry';
 
@@ -198,6 +201,63 @@ registerNodeHandler('aggregate', async (node, inputs, ctx) => {
       return values[0];
     default:
       return values;
+  }
+});
+
+// ─── Agent 节点 ───
+
+registerNodeHandler('agent', async (node, inputs, ctx) => {
+  const config = node.config as AgentNodeConfig;
+  const flatInputs = flattenInputs(inputs);
+  const start = Date.now();
+
+  const values = Object.values(flatInputs).filter(v => v !== undefined);
+  const userMessage = values.map(v => typeof v === 'string' ? v : JSON.stringify(v)).join('\n\n');
+
+  ctx.logger.info('Agent node executing', {
+    nodeId: node.id,
+    agentName: config.agentName,
+    role: config.role,
+    hasInnerWorkflow: !!config.innerWorkflow,
+    inputLength: userMessage.length,
+  });
+
+  try {
+    let output: string;
+
+    if (config.innerWorkflow && config.innerWorkflow.nodes.length > 0) {
+      const subResult = await executeDAG(
+        compileWorkflow(config.innerWorkflow, ctx, userMessage, ctx.logger),
+        ctx.logger,
+      );
+      const endNode = config.innerWorkflow.nodes.find(n => n.type === 'end');
+      const endOutput = endNode ? subResult.nodes[endNode.id]?.result : undefined;
+      output = typeof endOutput === 'string' ? endOutput : JSON.stringify(endOutput ?? '');
+    } else {
+      output = await ctx.callLLM({
+        model: config.modelName,
+        systemPrompt: config.systemPrompt,
+        userMessage,
+        temperature: config.temperature,
+      });
+    }
+
+    ctx.logger.info('Agent node completed', {
+      nodeId: node.id,
+      agentName: config.agentName,
+      durationMs: Date.now() - start,
+      outputLength: output.length,
+    });
+
+    return output;
+  } catch (err) {
+    ctx.logger.error('Agent node failed', {
+      nodeId: node.id,
+      agentName: config.agentName,
+      error: err instanceof Error ? err.message : String(err),
+      durationMs: Date.now() - start,
+    });
+    throw err;
   }
 });
 

@@ -15,6 +15,7 @@ export type WorkflowNodeType =
   | 'code'       // JavaScript 代码执行节点
   | 'condition'  // 条件分支节点
   | 'aggregate'  // 变量聚合节点（合并多个上游输出）
+  | 'agent'      // 自治 Agent 节点（ReAct 循环 + 工具调用）
   | 'end';       // 终止节点（输出最终结果）
 
 // ─── 节点配置（各类型独有的参数） ───
@@ -98,6 +99,23 @@ export interface EndNodeConfig {
   outputTemplate?: string;
 }
 
+export interface AgentNodeConfig {
+  /** Agent 名称 */
+  agentName: string;
+  /** Agent 角色描述 */
+  role: string;
+  /** Agent 系统提示词（简单模式下直接作为 LLM system prompt） */
+  systemPrompt: string;
+  /** LLM 模型 */
+  modelName?: string;
+  /**
+   * 内部子工作流（点进 Agent 编排的内部流程）
+   * 为空时走简单模式（单次 LLM 调用）
+   */
+  innerWorkflow?: WorkflowGraph;
+  temperature?: number;
+}
+
 // ─── 节点配置的联合映射 ───
 
 export interface WorkflowNodeConfigMap {
@@ -107,6 +125,7 @@ export interface WorkflowNodeConfigMap {
   code: CodeNodeConfig;
   condition: ConditionNodeConfig;
   aggregate: AggregateNodeConfig;
+  agent: AgentNodeConfig;
   end: EndNodeConfig;
 }
 
@@ -179,6 +198,8 @@ export type NodeHandler = (
   context: NodeHandlerContext,
 ) => Promise<unknown>;
 
+import { ModelProvider } from './model';
+
 /** 节点处理器的运行时上下文（由 WorkflowService 注入） */
 export interface NodeHandlerContext {
   callLLM: (options: {
@@ -188,6 +209,8 @@ export interface NodeHandlerContext {
     temperature?: number;
     maxTokens?: number;
   }) => Promise<string>;
+  /** 原始 ModelProvider，供 Agent 节点创建 AgentExecutor */
+  model: ModelProvider;
   logger: Logger;
 }
 

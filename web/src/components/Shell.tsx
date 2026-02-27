@@ -1,8 +1,7 @@
 import { NavLink, Outlet } from 'react-router-dom';
 
 const NAV_ITEMS = [
-  { to: '/', label: 'Team', icon: '⬡' },
-  { to: '/workflow', label: 'Workflow', icon: '◇' },
+  { to: '/', label: 'Workflow', icon: '◇' },
   { to: '/apps', label: 'Apps', icon: '▦' },
   { to: '/logs', label: 'Logs', icon: '▤' },
 ];

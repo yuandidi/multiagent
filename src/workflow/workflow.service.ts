@@ -40,6 +40,7 @@ export function createWorkflowService(deps: WorkflowServiceDeps) {
 
       const handlerContext: NodeHandlerContext = {
         callLLM: createLLMCaller(deps.model),
+        model: deps.model,
         logger: log,
       };
 

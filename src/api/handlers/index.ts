@@ -11,4 +11,3 @@ export { createToolHandlers } from './tool.handler';
 export { createUserHandlers } from './user.handler';
 export { createWorkflowHandlers } from './workflow.handler';
 export { createWorkspaceHandlers } from './workspace.handler';
-export { createTeamHandlers } from './team.handler';
