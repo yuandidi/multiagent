@@ -203,6 +203,14 @@ export function WorkflowPage() {
     setSelectedNode(id && data ? { id, data } : null);
   }, []);
 
+  const onCanvasGraphChange = useCallback((graph: WorkflowGraph) => {
+    if (editingAgent) {
+      setEditingAgent(prev => prev ? { ...prev, innerGraph: graph } : prev);
+      return;
+    }
+    setOuterGraph(graph);
+  }, [editingAgent]);
+
   const onUpdateNodeConfig = useCallback((nodeId: string, config: Record<string, unknown>) => {
     canvasApiRef.current?.updateNodeConfig(nodeId, config);
     setSelectedNode(prev => prev?.id === nodeId ? { ...prev, data: { ...prev.data, config } } : prev);
@@ -434,6 +442,7 @@ export function WorkflowPage() {
           defaultNodes={rfNodes}
           defaultEdges={rfEdges}
           availableTypes={currentTypes}
+          onGraphChange={onCanvasGraphChange}
           onSelectNode={onSelectNode}
           onDoubleClickAgent={isInner ? undefined : enterAgentEditMode}
           onReady={api => { canvasApiRef.current = api; }}

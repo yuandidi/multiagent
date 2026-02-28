@@ -279,6 +279,14 @@ async function executeSubWorkflow(
 
   const dagResult = await executeDAG(taskNodes, ctx.logger, innerDagOptions);
 
+  if (!dagResult.success) {
+    const failedInnerNodes = Object.entries(dagResult.nodes)
+      .filter(([, state]) => state.status === TaskStatus.FAILED)
+      .map(([id, state]) => `${id}${state.error ? `(${state.error})` : ''}`);
+    const details = failedInnerNodes.length > 0 ? failedInnerNodes.join(', ') : 'unknown';
+    throw new Error(`Inner workflow failed for agent "${config.agentName}": ${details}`);
+  }
+
   ctx.logger.debug('Sub-workflow DAG finished', {
     agentName: config.agentName,
     success: dagResult.success,

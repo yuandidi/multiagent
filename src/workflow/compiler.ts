@@ -40,6 +40,7 @@ export function compileWorkflow(
       id: node.id,
       name: node.label,
       dependencies: deps,
+      retryCount: getNodeRetryCount(node),
       timeoutMs: getNodeTimeout(node),
       execute: createExecuteFn(node, outgoingEdges, handlerContext, userInput),
     };
@@ -114,9 +115,31 @@ function isConditionResult(value: unknown): value is ConditionResult {
 
 const DEFAULT_TIMEOUT = parseInt(process.env.WORKFLOW_NODE_TIMEOUT_MS || '120000', 10);
 const AGENT_TIMEOUT = parseInt(process.env.WORKFLOW_AGENT_TIMEOUT_MS || '300000', 10);
+const DEFAULT_RETRY = parseInt(process.env.WORKFLOW_NODE_RETRY_COUNT || '1', 10);
+const AGENT_RETRY = parseInt(process.env.WORKFLOW_AGENT_RETRY_COUNT || String(DEFAULT_RETRY), 10);
 
 function getNodeTimeout(node: WorkflowNode): number {
   if (node.type === 'agent') return AGENT_TIMEOUT;
   if (node.type === 'start' || node.type === 'end') return 30_000;
   return DEFAULT_TIMEOUT;
+}
+
+function getNodeRetryCount(node: WorkflowNode): number {
+  if (node.type === 'start' || node.type === 'end') return 0;
+
+  const config = node.config as Record<string, unknown>;
+  const raw = config.retryCount;
+
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0) {
+    return raw;
+  }
+
+  if (typeof raw === 'string') {
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isInteger(parsed) && parsed >= 0) {
+      return parsed;
+    }
+  }
+
+  return node.type === 'agent' ? AGENT_RETRY : DEFAULT_RETRY;
 }

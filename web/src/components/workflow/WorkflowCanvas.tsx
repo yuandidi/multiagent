@@ -45,10 +45,15 @@ function buildEdgeSyncSignature(edges: Edge[]): string {
   );
 }
 
+function buildGraphSyncSignature(nodes: Node[], edges: Edge[]): string {
+  return `${buildNodeSyncSignature(nodes)}|${buildEdgeSyncSignature(edges)}`;
+}
+
 interface Props {
   defaultNodes?: Node[];
   defaultEdges?: Edge[];
   availableTypes: NodeTypeInfo[];
+  onGraphChange?: (graph: WorkflowGraph) => void;
   onSelectNode?: (nodeId: string | null, data: WorkflowNodeData | null) => void;
   onDoubleClickAgent?: (nodeId: string) => void;
   onReady?: (api: CanvasApi) => void;
@@ -64,6 +69,7 @@ export interface CanvasApi {
 export function WorkflowCanvas({
   defaultNodes = [],
   defaultEdges = [],
+  onGraphChange,
   onSelectNode,
   onDoubleClickAgent,
   onReady,
@@ -74,21 +80,27 @@ export function WorkflowCanvas({
   const apiRef = useRef<CanvasApi | null>(null);
   const nodePropSigRef = useRef<string>(buildNodeSyncSignature(defaultNodes));
   const edgePropSigRef = useRef<string>(buildEdgeSyncSignature(defaultEdges));
+  const lastEmittedGraphSigRef = useRef<string>(buildGraphSyncSignature(defaultNodes, defaultEdges));
 
   const d = (n: Node) => n.data as unknown as WorkflowNodeData;
 
   useEffect(() => {
     const nextNodeSig = buildNodeSyncSignature(defaultNodes);
+    const nextEdgeSig = buildEdgeSyncSignature(defaultEdges);
+    const nextGraphSig = `${nextNodeSig}|${nextEdgeSig}`;
+
     if (nextNodeSig !== nodePropSigRef.current) {
       nodePropSigRef.current = nextNodeSig;
       setNodes(defaultNodes);
     }
 
-    const nextEdgeSig = buildEdgeSyncSignature(defaultEdges);
     if (nextEdgeSig !== edgePropSigRef.current) {
       edgePropSigRef.current = nextEdgeSig;
       setEdges(defaultEdges);
     }
+
+    // 外部受控变更不需要回传，避免父子回声更新
+    lastEmittedGraphSigRef.current = nextGraphSig;
   }, [defaultNodes, defaultEdges, setNodes, setEdges]);
 
   const toGraph = useCallback((ns: Node[], es: Edge[]): WorkflowGraph => ({
@@ -132,6 +144,14 @@ export function WorkflowCanvas({
   }, [setNodes]);
 
   const getGraph = useCallback(() => toGraph(nodes, edges), [nodes, edges, toGraph]);
+
+  useEffect(() => {
+    if (!onGraphChange) return;
+    const nextSig = buildGraphSyncSignature(nodes, edges);
+    if (nextSig === lastEmittedGraphSigRef.current) return;
+    lastEmittedGraphSigRef.current = nextSig;
+    onGraphChange(toGraph(nodes, edges));
+  }, [nodes, edges, toGraph, onGraphChange]);
 
   useEffect(() => {
     const api: CanvasApi = { updateNodeConfig, updateNodeStatus, resetAllStatus, getGraph };
