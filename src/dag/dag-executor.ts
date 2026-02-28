@@ -26,6 +26,12 @@ export async function executeDAG(nodes: TaskNodeConfig[], logger?: Logger, optio
   const context = new DAGContext();
   context.initialize(nodes);
 
+  if (options?.onNodeStatusChange) {
+    for (const node of nodes) {
+      options.onNodeStatusChange(node.id, TaskStatus.PENDING);
+    }
+  }
+
   log.info('Topology sorted', { layers: levels.length, nodeCount: nodes.length });
 
   for (let i = 0; i < levels.length; i++) {

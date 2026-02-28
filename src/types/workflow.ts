@@ -8,6 +8,7 @@
 
 import { Logger } from '../observability/logger';
 import { ModelProvider } from './model';
+import { TaskStatus } from './dag';
 
 // ─── 节点类型 ───
 
@@ -211,6 +212,8 @@ export interface NodeHandlerContext {
   /** 原始 ModelProvider，供 Agent 节点创建 AgentExecutor */
   model: ModelProvider;
   logger: Logger;
+  /** 可选：节点状态变更回调，由 SSE 执行链路注入，用于实时推送内部节点状态 */
+  onNodeStatusChange?: (nodeId: string, status: TaskStatus, result?: unknown, error?: string) => void;
 }
 
 // ─── 条件分支结果（消除魔法属性） ───

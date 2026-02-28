@@ -14,6 +14,7 @@ import {
   type WorkflowGraph,
   type WorkflowResult,
   type NodeTypeInfo,
+  type RunStatus,
 } from '../components/workflow/types';
 
 interface EditingAgent {
@@ -61,8 +62,10 @@ export function WorkflowPage() {
   const [graphVersion, setGraphVersion] = useState(0);
 
   const [generating, setGenerating] = useState(false);
+  const [generateProgress, setGenerateProgress] = useState<string | null>(null);
   const [runProgress, setRunProgress] = useState<{ completed: number; total: number; latest: string } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const [nodeStatusMap, setNodeStatusMap] = useState<Record<string, RunStatus>>({});
 
   const [activeWorkflowId, setActiveWorkflowId] = useState<string | null>(null);
   const [activeWorkflowName, setActiveWorkflowName] = useState<string | null>(null);
@@ -131,6 +134,71 @@ export function WorkflowPage() {
     }
   }, [editingAgent, outerGraph]);
 
+  const handleGenerateFullWorkflow = useCallback(async (task: string) => {
+    setGenerating(true);
+    setGenerateProgress('Generating agent topology...');
+    setError(null);
+    setResult(null);
+    setEditingAgent(null);
+    setSelectedNode(null);
+
+    try {
+      const agentRes = await post<{ graph: WorkflowGraph }>(
+        '/api/workflow/generate-agents',
+        { task },
+      );
+
+      setOuterGraph(agentRes.graph);
+      setGraphVersion(v => v + 1);
+      setActiveWorkflowId(null);
+      setActiveWorkflowName(null);
+
+      const agentNodes = agentRes.graph.nodes.filter(n => n.type === 'agent');
+      let updatedGraph = agentRes.graph;
+
+      for (let i = 0; i < agentNodes.length; i++) {
+        const node = agentNodes[i];
+        const config = node.config as Record<string, unknown>;
+        const agentName = (config.agentName as string) || node.label;
+        const role = (config.role as string) || '';
+        const systemPrompt = (config.systemPrompt as string) || '';
+
+        setGenerateProgress(`Generating inner workflow (${i + 1}/${agentNodes.length}): ${agentName}`);
+
+        try {
+          const innerRes = await post<{ graph: WorkflowGraph }>(
+            '/api/workflow/generate-inner',
+            { agentName, role, systemPrompt, taskContext: task },
+          );
+
+          updatedGraph = {
+            ...updatedGraph,
+            nodes: updatedGraph.nodes.map(n =>
+              n.id === node.id
+                ? { ...n, config: { ...n.config, innerWorkflow: innerRes.graph } }
+                : n,
+            ),
+          };
+
+          setOuterGraph(updatedGraph);
+        } catch (innerErr) {
+          setError(prev => {
+            const msg = `${agentName}: ${innerErr instanceof Error ? innerErr.message : String(innerErr)}`;
+            return prev ? `${prev}\n${msg}` : msg;
+          });
+        }
+      }
+
+      setGenerateProgress(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setGenerateProgress(null);
+    } finally {
+      setGenerating(false);
+      setGenerateProgress(null);
+    }
+  }, []);
+
   const onSelectNode = useCallback((id: string | null, data: WorkflowNodeData | null) => {
     setSelectedNode(id && data ? { id, data } : null);
   }, []);
@@ -189,6 +257,9 @@ export function WorkflowPage() {
     setRunProgress(null);
   }, []);
 
+  const editingAgentRef = useRef(editingAgent);
+  editingAgentRef.current = editingAgent;
+
   const runWorkflow = useCallback(async () => {
     const currentGraph = editingAgent ? outerGraph : (canvasApiRef.current?.getGraph() ?? outerGraph);
     if (!input.trim()) { setError('请输入内容'); return; }
@@ -200,9 +271,13 @@ export function WorkflowPage() {
     setError(null);
     setResult(null);
     setRunProgress(null);
+    setNodeStatusMap({});
     canvasApiRef.current?.resetAllStatus();
 
-    const statusMap: Record<string, string> = { PENDING: 'pending', RUNNING: 'running', COMPLETED: 'completed', FAILED: 'failed', SKIPPED: 'skipped' };
+    const STATUS_LABEL: Record<string, RunStatus> = {
+      PENDING: 'pending', RUNNING: 'running', COMPLETED: 'completed',
+      FAILED: 'failed', SKIPPED: 'skipped',
+    };
     let totalNodes = 0;
     let completedNodes = 0;
 
@@ -242,15 +317,31 @@ export function WorkflowPage() {
             try {
               const data = JSON.parse(payload);
               if (currentEvent === 'node_status') {
-                const mapped = statusMap[data.status] || 'idle';
-                canvasApiRef.current?.updateNodeStatus(data.nodeId, mapped as any);
+                const mapped = STATUS_LABEL[data.status] || 'idle';
+                const fullNodeId: string = data.nodeId;
+
+                setNodeStatusMap(prev => ({ ...prev, [fullNodeId]: mapped }));
+
+                const editing = editingAgentRef.current;
+                if (fullNodeId.includes('::')) {
+                  const sep = fullNodeId.indexOf('::');
+                  const agentId = fullNodeId.slice(0, sep);
+                  const innerNodeId = fullNodeId.slice(sep + 2);
+                  if (editing && editing.nodeId === agentId) {
+                    canvasApiRef.current?.updateNodeStatus(innerNodeId, mapped);
+                  }
+                } else {
+                  if (!editing) {
+                    canvasApiRef.current?.updateNodeStatus(fullNodeId, mapped);
+                  }
+                }
 
                 if (data.status === 'PENDING') {
                   totalNodes++;
                   setRunProgress({ completed: completedNodes, total: totalNodes, latest: '' });
                 } else if (data.status === 'COMPLETED' || data.status === 'FAILED' || data.status === 'SKIPPED') {
                   completedNodes++;
-                  setRunProgress({ completed: completedNodes, total: totalNodes, latest: data.nodeId });
+                  setRunProgress({ completed: completedNodes, total: totalNodes, latest: fullNodeId });
                 }
               } else if (currentEvent === 'done') {
                 setResult(data as WorkflowResult);
@@ -279,7 +370,26 @@ export function WorkflowPage() {
   const isInner = !!editingAgent;
   const currentGraph = isInner ? editingAgent.innerGraph : outerGraph;
   const currentTypes = isInner ? INNER_NODE_TYPES : OUTER_NODE_TYPES;
-  const rfNodes = toReactFlowNodes(currentGraph, ALL_TYPES);
+
+  const currentViewStatusMap = (() => {
+    if (!isInner) {
+      const map: Record<string, RunStatus> = {};
+      for (const [key, status] of Object.entries(nodeStatusMap)) {
+        if (!key.includes('::')) map[key] = status;
+      }
+      return map;
+    }
+    const prefix = editingAgent!.nodeId + '::';
+    const map: Record<string, RunStatus> = {};
+    for (const [key, status] of Object.entries(nodeStatusMap)) {
+      if (key.startsWith(prefix)) {
+        map[key.slice(prefix.length)] = status;
+      }
+    }
+    return map;
+  })();
+
+  const rfNodes = toReactFlowNodes(currentGraph, ALL_TYPES, currentViewStatusMap);
   const rfEdges = toReactFlowEdges(currentGraph);
 
   return (
@@ -287,7 +397,15 @@ export function WorkflowPage() {
       {/* Left sidebar: generate + palette + run */}
       <div className="w-[200px] border-r border-border flex flex-col shrink-0 bg-surface overflow-y-auto">
         <Breadcrumb isInner={isInner} agentName={editingAgent?.agentName} onBack={exitAgentEditMode} />
-        {!isInner && <GeneratePanel onGenerate={handleGenerate} generating={generating} mode="outer" />}
+        {!isInner && (
+          <GeneratePanel
+            onGenerate={handleGenerate}
+            generating={generating}
+            mode="outer"
+            onGenerateFullWorkflow={handleGenerateFullWorkflow}
+            generateProgress={generateProgress}
+          />
+        )}
         {isInner && (
           <GeneratePanel
             onGenerate={handleGenerateInner}

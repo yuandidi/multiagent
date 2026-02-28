@@ -14,9 +14,10 @@ import {
   AgentNodeConfig,
   StartNodeConfig,
   ConditionResult,
+  TaskStatus,
 } from '../types';
 import { compileWorkflow } from './compiler';
-import { executeDAG } from '../dag/dag-executor';
+import { executeDAG, type DAGExecutorOptions } from '../dag/dag-executor';
 import { renderTemplate, flattenInputs } from './template';
 import { registerNodeHandler } from './node-registry';
 
@@ -231,7 +232,7 @@ registerNodeHandler('agent', async (node, inputs, ctx) => {
 
   try {
     const output = mode === 'sub-workflow'
-      ? await executeSubWorkflow(config, userMessage, ctx)
+      ? await executeSubWorkflow(config, userMessage, ctx, node.id)
       : await executeSingleLLM(config, userMessage, ctx);
 
     ctx.logger.info('Agent node completed', {
@@ -263,10 +264,20 @@ async function executeSubWorkflow(
   config: AgentNodeConfig,
   userMessage: string,
   ctx: import('../types').NodeHandlerContext,
+  parentNodeId: string,
 ): Promise<string> {
   const graph = config.innerWorkflow!;
   const taskNodes = compileWorkflow(graph, ctx, userMessage, ctx.logger);
-  const dagResult = await executeDAG(taskNodes, ctx.logger);
+
+  const innerDagOptions: DAGExecutorOptions | undefined = ctx.onNodeStatusChange
+    ? {
+        onNodeStatusChange: (nodeId: string, status: TaskStatus, result?: unknown, error?: string) => {
+          ctx.onNodeStatusChange!(`${parentNodeId}::${nodeId}`, status, result, error);
+        },
+      }
+    : undefined;
+
+  const dagResult = await executeDAG(taskNodes, ctx.logger, innerDagOptions);
 
   ctx.logger.debug('Sub-workflow DAG finished', {
     agentName: config.agentName,

@@ -66,10 +66,6 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
         res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       };
 
-      for (const node of graph.nodes) {
-        send('node_status', { nodeId: node.id, status: 'PENDING' });
-      }
-
       log.info('Workflow SSE run started', { nodeCount: graph.nodes?.length });
 
       try {

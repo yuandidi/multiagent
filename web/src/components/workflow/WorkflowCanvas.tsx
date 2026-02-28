@@ -17,6 +17,34 @@ import type { NodeTypeInfo, WorkflowNodeData, WorkflowGraph, RunStatus } from '.
 
 const NODE_TYPES = { workflow: WorkflowNodeComponent };
 
+function buildNodeSyncSignature(nodes: Node[]): string {
+  return JSON.stringify(
+    nodes.map(n => {
+      const data = n.data as Partial<WorkflowNodeData> | undefined;
+      return {
+        id: n.id,
+        type: n.type,
+        position: n.position,
+        label: data?.label,
+        nodeType: data?.nodeType,
+        config: data?.config,
+      };
+    }),
+  );
+}
+
+function buildEdgeSyncSignature(edges: Edge[]): string {
+  return JSON.stringify(
+    edges.map(e => ({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      sourceHandle: e.sourceHandle ?? null,
+      targetHandle: e.targetHandle ?? null,
+    })),
+  );
+}
+
 interface Props {
   defaultNodes?: Node[];
   defaultEdges?: Edge[];
@@ -36,7 +64,6 @@ export interface CanvasApi {
 export function WorkflowCanvas({
   defaultNodes = [],
   defaultEdges = [],
-  availableTypes,
   onSelectNode,
   onDoubleClickAgent,
   onReady,
@@ -45,8 +72,24 @@ export function WorkflowCanvas({
   const [nodes, setNodes, onNodesChange] = useNodesState(defaultNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(defaultEdges);
   const apiRef = useRef<CanvasApi | null>(null);
+  const nodePropSigRef = useRef<string>(buildNodeSyncSignature(defaultNodes));
+  const edgePropSigRef = useRef<string>(buildEdgeSyncSignature(defaultEdges));
 
   const d = (n: Node) => n.data as unknown as WorkflowNodeData;
+
+  useEffect(() => {
+    const nextNodeSig = buildNodeSyncSignature(defaultNodes);
+    if (nextNodeSig !== nodePropSigRef.current) {
+      nodePropSigRef.current = nextNodeSig;
+      setNodes(defaultNodes);
+    }
+
+    const nextEdgeSig = buildEdgeSyncSignature(defaultEdges);
+    if (nextEdgeSig !== edgePropSigRef.current) {
+      edgePropSigRef.current = nextEdgeSig;
+      setEdges(defaultEdges);
+    }
+  }, [defaultNodes, defaultEdges, setNodes, setEdges]);
 
   const toGraph = useCallback((ns: Node[], es: Edge[]): WorkflowGraph => ({
     nodes: ns.map(n => ({

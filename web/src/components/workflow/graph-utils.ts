@@ -1,7 +1,11 @@
 import type { Node, Edge } from '@xyflow/react';
-import type { NodeTypeInfo, WorkflowNodeData, WorkflowGraph } from './types';
+import type { NodeTypeInfo, WorkflowNodeData, WorkflowGraph, RunStatus } from './types';
 
-export function toReactFlowNodes(graph: WorkflowGraph, types: NodeTypeInfo[]): Node[] {
+export function toReactFlowNodes(
+  graph: WorkflowGraph,
+  types: NodeTypeInfo[],
+  statusMap?: Record<string, RunStatus>,
+): Node[] {
   const typeMap = new Map(types.map(t => [t.type, t]));
   return graph.nodes.map(n => {
     const info = typeMap.get(n.type);
@@ -15,6 +19,7 @@ export function toReactFlowNodes(graph: WorkflowGraph, types: NodeTypeInfo[]): N
         config: n.config,
         color: info?.color ?? '#666',
         icon: info?.icon ?? '?',
+        runStatus: statusMap?.[n.id],
       } satisfies WorkflowNodeData,
     };
   });

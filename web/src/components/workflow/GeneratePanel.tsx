@@ -3,17 +3,23 @@ import { useState } from 'react';
 interface GeneratePanelProps {
   onGenerate: (task: string) => void;
   generating: boolean;
-  /** 内层模式：为 agent 生成内部工作流 */
   mode?: 'outer' | 'inner';
   agentName?: string;
+  onGenerateFullWorkflow?: (task: string) => void;
+  generateProgress?: string | null;
 }
 
-export function GeneratePanel({ onGenerate, generating, mode = 'outer', agentName }: GeneratePanelProps) {
+export function GeneratePanel({ onGenerate, generating, mode = 'outer', agentName, onGenerateFullWorkflow, generateProgress }: GeneratePanelProps) {
   const [task, setTask] = useState('');
 
   const handleGenerate = () => {
     if (!task.trim() || generating) return;
     onGenerate(task.trim());
+  };
+
+  const handleGenerateFull = () => {
+    if (!task.trim() || generating || !onGenerateFullWorkflow) return;
+    onGenerateFullWorkflow(task.trim());
   };
 
   const isInner = mode === 'inner';
@@ -39,22 +45,36 @@ export function GeneratePanel({ onGenerate, generating, mode = 'outer', agentNam
         disabled={generating}
         className={`w-full bg-bg border border-border rounded px-2 py-1.5 text-[11px] text-text resize-none focus:outline-none placeholder:text-text-dim disabled:opacity-50 ${isInner ? 'focus:border-amber-400' : 'focus:border-violet-400'}`}
       />
-      <button
-        onClick={handleGenerate}
-        disabled={!task.trim() || generating}
-        className={`mt-2 w-full py-1.5 rounded-md text-[11px] font-semibold text-white disabled:opacity-40 cursor-pointer transition-colors ${
-          isInner
-            ? 'bg-amber-500 hover:bg-amber-600'
-            : 'bg-violet-500 hover:bg-violet-600'
-        }`}
-      >
-        {generating
-          ? 'Generating...'
-          : isInner
-            ? 'Generate Inner Workflow'
-            : 'Generate Agents'
-        }
-      </button>
+      {generating && generateProgress && (
+        <div className="mt-1.5 text-[10px] text-violet-300 truncate">{generateProgress}</div>
+      )}
+      <div className={`mt-2 flex gap-1.5 ${isInner ? '' : ''}`}>
+        <button
+          onClick={handleGenerate}
+          disabled={!task.trim() || generating}
+          className={`flex-1 py-1.5 rounded-md text-[11px] font-semibold text-white disabled:opacity-40 cursor-pointer transition-colors ${
+            isInner
+              ? 'bg-amber-500 hover:bg-amber-600'
+              : 'bg-violet-500 hover:bg-violet-600'
+          }`}
+        >
+          {generating
+            ? 'Generating...'
+            : isInner
+              ? 'Generate Inner'
+              : 'Agents Only'
+          }
+        </button>
+        {!isInner && onGenerateFullWorkflow && (
+          <button
+            onClick={handleGenerateFull}
+            disabled={!task.trim() || generating}
+            className="flex-1 py-1.5 rounded-md text-[11px] font-semibold text-white bg-emerald-500 hover:bg-emerald-600 disabled:opacity-40 cursor-pointer transition-colors"
+          >
+            {generating ? '...' : 'Full Generate'}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

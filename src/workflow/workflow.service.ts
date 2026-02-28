@@ -45,6 +45,7 @@ export function createWorkflowService(deps: WorkflowServiceDeps) {
         callLLM: createLLMCaller(deps.model),
         model: deps.model,
         logger: log,
+        onNodeStatusChange: dagOptions?.onNodeStatusChange,
       };
 
       let taskNodes;
