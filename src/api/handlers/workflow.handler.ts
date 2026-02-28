@@ -25,7 +25,7 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
      * POST /api/workflow/run
      * body: { graph: WorkflowGraph, input: string }
      */
-    async run({ body, res }: RouteContext): Promise<void> {
+    async runWorkflow({ body, res }: RouteContext): Promise<void> {
       const { graph, input } = body || {};
       if (!graph?.nodes || !input) {
         return json(res, { error: 'graph and input are required' }, 400);
@@ -34,7 +34,7 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
       log.info('Workflow run requested', { nodeCount: graph.nodes?.length });
 
       try {
-        const result = await deps.workflowService.execute(graph as WorkflowGraph, { input });
+        const result = await deps.workflowService.executeWorkflow(graph as WorkflowGraph, { input });
         log.info('Workflow run completed', { success: result.success, durationMs: result.totalDurationMs });
         json(res, result);
       } catch (err) {
@@ -73,7 +73,7 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
       log.info('Workflow SSE run started', { nodeCount: graph.nodes?.length });
 
       try {
-        const result = await deps.workflowService.execute(
+        const result = await deps.workflowService.executeWorkflow(
           graph as WorkflowGraph,
           { input },
           {
@@ -125,7 +125,7 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
       log.info('App workflow execution started', { appId, appName: app.name });
 
       try {
-        const result = await deps.workflowService.execute(graph, { input });
+        const result = await deps.workflowService.executeWorkflow(graph, { input });
         log.info('App workflow execution completed', { appId, success: result.success, durationMs: result.totalDurationMs });
         json(res, result);
       } catch (err) {
@@ -164,7 +164,7 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
     // ─── AI Generation ───
 
     /** POST /api/workflow/generate — 完整生成（Agent 拓扑 + 内部工作流） */
-    async generate({ body, res }: RouteContext): Promise<void> {
+    async generateWorkflow({ body, res }: RouteContext): Promise<void> {
       const { task, autoRun } = body || {};
       if (!task || typeof task !== 'string') {
         return json(res, { error: 'task (string) is required' }, 400);
@@ -179,7 +179,7 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
 
         if (autoRun) {
           log.info('Auto-running generated workflow');
-          const result = await deps.workflowService.execute(graph, { input: task });
+          const result = await deps.workflowService.executeWorkflow(graph, { input: task });
           return json(res, { graph, result });
         }
 
@@ -213,7 +213,7 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
     },
 
     /** POST /api/workflow/generate-inner — 为单个 Agent 生成内部工作流 */
-    async generateInner({ body, res }: RouteContext): Promise<void> {
+    async generateInnerWorkflow({ body, res }: RouteContext): Promise<void> {
       const { agentName, role, systemPrompt, taskContext } = body || {};
       if (!agentName || !role || !systemPrompt) {
         return json(res, { error: 'agentName, role, systemPrompt are required' }, 400);

@@ -45,7 +45,7 @@ export async function executeDAG(nodes: TaskNodeConfig[], logger?: Logger, optio
     );
   }
 
-  const result = context.toResult(startTime);
+  const result = context.buildExecutionResult(startTime);
   log.info('DAG completed', { durationMs: Date.now() - startTime });
   return result;
 }

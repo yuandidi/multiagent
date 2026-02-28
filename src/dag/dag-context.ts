@@ -99,7 +99,7 @@ export class DAGContext {
   /**
    * 构建最终结果
    */
-  toResult(startTime: number): { nodes: Record<string, TaskNodeState>; success: boolean; totalDurationMs: number } {
+  buildExecutionResult(startTime: number): { nodes: Record<string, TaskNodeState>; success: boolean; totalDurationMs: number } {
     const nodes: Record<string, TaskNodeState> = {};
     let success = true;
     for (const [id, state] of this.nodeStates) {

@@ -28,7 +28,7 @@ export function createWorkflowService(deps: WorkflowServiceDeps) {
   setTemplateLogger(log);
 
   return {
-    async execute(
+    async executeWorkflow(
       graph: WorkflowGraph,
       input: WorkflowExecutionInput,
       dagOptions?: DAGExecutorOptions,

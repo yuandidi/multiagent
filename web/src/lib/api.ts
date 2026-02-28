@@ -23,6 +23,6 @@ export async function put<T = unknown>(path: string, body: unknown): Promise<T> 
   return request<T>(path, { method: 'PUT', headers: jsonHeaders, body: JSON.stringify(body) });
 }
 
-export async function del<T = unknown>(path: string): Promise<T> {
+export async function deleteRequest<T = unknown>(path: string): Promise<T> {
   return request<T>(path, { method: 'DELETE' });
 }

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { get, post, put, del } from '../../lib/api';
+import { get, post, put, deleteRequest } from '../../lib/api';
 import type { WorkflowGraph } from './types';
 
 interface SavedItem {
@@ -80,7 +80,7 @@ export function SavedWorkflowPanel({ currentGraph, onLoad, activeId, activeName,
   const handleDelete = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     try {
-      await del(`/api/workflows/${id}`);
+      await deleteRequest(`/api/workflows/${id}`);
       setItems(prev => prev.filter(i => i.id !== id));
       if (activeId === id) onActiveCleared();
     } catch {

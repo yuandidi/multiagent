@@ -11,7 +11,7 @@ export function createSavedWorkflowHandlers(deps: SavedWorkflowHandlerDeps) {
 
   return {
     /** POST /api/workflows */
-    async save({ body, res }: RouteContext): Promise<void> {
+    async saveWorkflow({ body, res }: RouteContext): Promise<void> {
       const { name, description, graph } = body || {};
       if (!name || !graph?.nodes) {
         return json(res, { error: 'name and graph are required' }, 400);
@@ -28,14 +28,14 @@ export function createSavedWorkflowHandlers(deps: SavedWorkflowHandlerDeps) {
     },
 
     /** GET /api/workflows */
-    async list({ res }: RouteContext): Promise<void> {
+    async listWorkflows({ res }: RouteContext): Promise<void> {
       const list = await savedWorkflowService.list();
       log.debug('Workflows listed', { count: list.length });
       json(res, list);
     },
 
     /** GET /api/workflows/:id */
-    async get({ params, res }: RouteContext): Promise<void> {
+    async getWorkflowById({ params, res }: RouteContext): Promise<void> {
       const wf = await savedWorkflowService.findById(params.id);
       if (!wf) {
         log.warn('Workflow not found', { id: params.id });
@@ -58,7 +58,7 @@ export function createSavedWorkflowHandlers(deps: SavedWorkflowHandlerDeps) {
     },
 
     /** DELETE /api/workflows/:id */
-    async remove({ params, res }: RouteContext): Promise<void> {
+    async deleteWorkflow({ params, res }: RouteContext): Promise<void> {
       await savedWorkflowService.delete(params.id);
       log.info('Workflow deleted', { id: params.id });
       json(res, { ok: true });

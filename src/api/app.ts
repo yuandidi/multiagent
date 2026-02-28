@@ -100,21 +100,21 @@ export function createApp(options?: ContainerOptions) {
   router.post('/api/knowledge/retrieve', knowledge.retrieve, { skipMiddleware: true });
 
   // 工作流
-  router.post('/api/workflow/run', workflow.run, { skipMiddleware: true });
+  router.post('/api/workflow/run', workflow.runWorkflow, { skipMiddleware: true });
   router.post('/api/workflow/run-stream', workflow.runStream, { skipMiddleware: true });
-  router.post('/api/workflow/generate', workflow.generate, { skipMiddleware: true });
+  router.post('/api/workflow/generate', workflow.generateWorkflow, { skipMiddleware: true });
   router.post('/api/workflow/generate-agents', workflow.generateAgents, { skipMiddleware: true });
-  router.post('/api/workflow/generate-inner', workflow.generateInner, { skipMiddleware: true });
+  router.post('/api/workflow/generate-inner', workflow.generateInnerWorkflow, { skipMiddleware: true });
   router.post('/api/apps/:appId/workflow/run', workflow.runAppWorkflow, { skipMiddleware: true });
   router.put('/api/apps/:appId/workflow', workflow.saveWorkflow, { skipMiddleware: true });
   router.get('/api/apps/:appId/workflow', workflow.getWorkflow, { skipMiddleware: true });
 
   // 独立保存的工作流
-  router.post('/api/workflows', savedWorkflow.save, { skipMiddleware: true });
-  router.get('/api/workflows', savedWorkflow.list, { skipMiddleware: true });
-  router.get('/api/workflows/:id', savedWorkflow.get, { skipMiddleware: true });
+  router.post('/api/workflows', savedWorkflow.saveWorkflow, { skipMiddleware: true });
+  router.get('/api/workflows', savedWorkflow.listWorkflows, { skipMiddleware: true });
+  router.get('/api/workflows/:id', savedWorkflow.getWorkflowById, { skipMiddleware: true });
   router.put('/api/workflows/:id', savedWorkflow.update, { skipMiddleware: true });
-  router.delete('/api/workflows/:id', savedWorkflow.remove, { skipMiddleware: true });
+  router.delete('/api/workflows/:id', savedWorkflow.deleteWorkflow, { skipMiddleware: true });
 
   // 平台对话（核心闭环 — App 驱动的流式聊天）
   router.post('/api/apps/:appId/chat', platformChat.chat, { skipMiddleware: true });

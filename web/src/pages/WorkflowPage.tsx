@@ -148,7 +148,7 @@ export function WorkflowPage() {
     }
   }, [editingAgent]);
 
-  const enterAgent = useCallback((nodeId: string) => {
+  const enterAgentEditMode = useCallback((nodeId: string) => {
     const graph = canvasApiRef.current?.getGraph();
     if (graph) setOuterGraph(graph);
 
@@ -166,7 +166,7 @@ export function WorkflowPage() {
     setSelectedNode(null);
   }, []);
 
-  const exitAgent = useCallback(() => {
+  const exitAgentEditMode = useCallback(() => {
     if (!editingAgent) return;
 
     const innerGraph = canvasApiRef.current?.getGraph() ?? editingAgent.innerGraph;
@@ -189,7 +189,7 @@ export function WorkflowPage() {
     setRunProgress(null);
   }, []);
 
-  const run = useCallback(async () => {
+  const runWorkflow = useCallback(async () => {
     const currentGraph = editingAgent ? outerGraph : (canvasApiRef.current?.getGraph() ?? outerGraph);
     if (!input.trim()) { setError('请输入内容'); return; }
 
@@ -286,7 +286,7 @@ export function WorkflowPage() {
     <div className="flex h-full">
       {/* Left sidebar: generate + palette + run */}
       <div className="w-[200px] border-r border-border flex flex-col shrink-0 bg-surface overflow-y-auto">
-        <Breadcrumb isInner={isInner} agentName={editingAgent?.agentName} onBack={exitAgent} />
+        <Breadcrumb isInner={isInner} agentName={editingAgent?.agentName} onBack={exitAgentEditMode} />
         {!isInner && <GeneratePanel onGenerate={handleGenerate} generating={generating} mode="outer" />}
         {isInner && (
           <GeneratePanel
@@ -306,7 +306,7 @@ export function WorkflowPage() {
           />
         )}
         <NodePalette nodeTypes={currentTypes} />
-        <RunPanel input={input} onInputChange={setInput} onRun={run} onCancel={cancelRun} running={running} progress={runProgress} />
+        <RunPanel input={input} onInputChange={setInput} onRun={runWorkflow} onCancel={cancelRun} running={running} progress={runProgress} />
       </div>
 
       {/* Canvas */}
@@ -317,10 +317,10 @@ export function WorkflowPage() {
           defaultEdges={rfEdges}
           availableTypes={currentTypes}
           onSelectNode={onSelectNode}
-          onDoubleClickAgent={isInner ? undefined : enterAgent}
+          onDoubleClickAgent={isInner ? undefined : enterAgentEditMode}
           onReady={api => { canvasApiRef.current = api; }}
         />
-        {isInner && <InnerBanner agentName={editingAgent.agentName} onBack={exitAgent} />}
+        {isInner && <InnerBanner agentName={editingAgent.agentName} onBack={exitAgentEditMode} />}
       </div>
 
       {/* Right sidebar: config or results */}
@@ -328,7 +328,7 @@ export function WorkflowPage() {
         <RightPanel
           selectedNode={selectedNode}
           onUpdateConfig={onUpdateNodeConfig}
-          onEnterAgent={isInner ? undefined : enterAgent}
+          onEnterAgent={isInner ? undefined : enterAgentEditMode}
           result={result}
           error={error}
           isInner={isInner}
