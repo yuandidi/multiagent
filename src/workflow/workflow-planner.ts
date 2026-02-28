@@ -150,9 +150,10 @@ Return ONLY a JSON array (no markdown, no explanation):
 1. Use snake_case for agent names (e.g. "researcher", "data_analyst")
 2. dependsOn is an array of agent names whose output this agent needs. Empty array = no dependencies (can run in parallel with others).
 3. Create 2-5 agents. Don't over-decompose simple tasks.
-4. Each agent should have a clear, non-overlapping responsibility.
+4. Each agent should have a clear, non-overlapping responsibility. NO overlap between agents — each agent's systemPrompt must ONLY cover its own domain.
 5. The dependency graph must be a DAG (no cycles).
 6. Think about which agents can work in parallel (no dependencies between them) vs which need sequential input.
+7. IMPORTANT: If the user's task is in Chinese, each agent's systemPrompt MUST instruct the agent to respond in Chinese. Match the language of the input task.
 
 ## Example
 Task: "Write a technical blog post about WebAssembly"
@@ -210,9 +211,9 @@ const PHASE2_SYSTEM_PROMPT = `You are a workflow architect designing the interna
   - Each LLM node should focus on ONE specific sub-task (e.g. extract, analyze, rewrite, summarize)
 - "code": JavaScript execution. Config: { "code": "return inputs.someKey;" }
   - Access upstream outputs via the 'inputs' object. Useful for formatting, filtering, merging data.
-- "http": HTTP request. Config: { "method": "GET", "urlTemplate": "https://..." }
-- "aggregate": Merge multiple upstream outputs. Config: { "strategy": "merge" }
-  - Strategies: "merge" (object merge), "array" (collect as array), "first" (take first)
+  - Code nodes can concatenate strings: return inputs.a + '\\n' + inputs.b;
+- "aggregate": Merge multiple upstream outputs. Config: { "strategy": "concat" }
+  - Strategies: "concat" (join all string outputs with newlines — PREFERRED for text pipelines), "array" (collect as array), "first" (take first)
   - Use when multiple parallel branches need to be combined
 - "end": Output point. Config: { "outputTemplate": "" }
   - Empty outputTemplate passes through upstream input
@@ -221,7 +222,7 @@ const PHASE2_SYSTEM_PROMPT = `You are a workflow architect designing the interna
 Return ONLY a JSON object (no markdown, no explanation):
 {
   "nodes": [
-    { "id": "unique_id", "type": "start|llm|code|http|aggregate|end", "label": "Display Name", "config": { ... } }
+    { "id": "unique_id", "type": "start|llm|code|aggregate|end", "label": "Display Name", "config": { ... } }
   ],
   "edges": [
     { "id": "edge_id", "source": "source_node_id", "target": "target_node_id" }
@@ -238,9 +239,12 @@ Return ONLY a JSON object (no markdown, no explanation):
    - Final: Format and output
 5. Use parallel branches (multiple nodes from same source) when sub-tasks are independent.
 6. Use "code" nodes for data transformation, formatting, or conditional logic.
-7. Use "aggregate" to merge parallel branch outputs before the next step.
+7. Use "aggregate" with strategy "concat" to merge parallel branch text outputs before the next step.
 8. Node IDs should be descriptive (e.g. "llm_extract_key_points", "code_format_output").
 9. Each LLM node's systemPrompt should be specific and focused on its sub-task.
+10. STRICT SCOPE: Only design steps within THIS agent's role. Do NOT include analysis steps that belong to other agents in the team. If this agent is a "researcher", do NOT add policy analysis or competitive analysis nodes — those are other agents' jobs.
+11. DO NOT use "http" nodes. All data must be generated via LLM reasoning or code transformation. External API calls are not supported.
+12. When the user input is in Chinese, ALL LLM systemPrompts MUST instruct the model to respond in Chinese. Match the language of the input.
 
 ## Example 1: Multi-step researcher
 Agent role: "Technical researcher"
@@ -252,7 +256,7 @@ Agent system prompt: "Research the given topic and produce a comprehensive analy
     { "id": "llm_key_concepts", "type": "llm", "label": "Extract Key Concepts", "config": { "systemPrompt": "Identify and list the 5-8 most important concepts, terms, and ideas related to the given topic. Output as a numbered list with brief definitions.", "userPromptTemplate": "Topic: {{input}}" } },
     { "id": "llm_deep_analysis", "type": "llm", "label": "Deep Analysis", "config": { "systemPrompt": "Given a topic and its key concepts, provide an in-depth analysis covering: current state, recent developments, challenges, and opportunities. Be thorough and cite specific examples.", "userPromptTemplate": "Topic: {{input}}\\n\\nKey concepts:\\n{{llm_key_concepts}}" } },
     { "id": "llm_use_cases", "type": "llm", "label": "Use Cases & Applications", "config": { "systemPrompt": "List 5-10 practical use cases and real-world applications. For each, describe the scenario, benefits, and any notable implementations.", "userPromptTemplate": "Topic: {{input}}" } },
-    { "id": "aggregate_research", "type": "aggregate", "label": "Merge Research", "config": { "strategy": "merge" } },
+    { "id": "aggregate_research", "type": "aggregate", "label": "Merge Research", "config": { "strategy": "concat" } },
     { "id": "llm_synthesize", "type": "llm", "label": "Synthesize Report", "config": { "systemPrompt": "Synthesize the research materials into a well-structured comprehensive report with sections: Overview, Key Concepts, Deep Analysis, Use Cases, and Conclusion. Use clear headings and bullet points.", "userPromptTemplate": "{{aggregate_research}}" } },
     { "id": "end", "type": "end", "label": "End", "config": { "outputTemplate": "" } }
   ],
@@ -304,8 +308,12 @@ async function planInnerWorkflow(
   if (taskContext) {
     parts.push(`\nAdditional context / user instructions: ${taskContext}`);
   }
+  const isChinese = /[\u4e00-\u9fff]/.test(taskContext || agent.systemPrompt);
   parts.push(
     `\nDesign a detailed multi-step internal workflow for this agent. Break the task into at least 3-4 processing steps (excluding start/end). Use parallel branches where sub-tasks are independent.`,
+    `\nSTRICT: Only include steps within this agent's role. Do NOT add steps that belong to other agents.`,
+    `Do NOT use "http" nodes.`,
+    isChinese ? `The user's task is in Chinese. ALL LLM systemPrompts MUST instruct the model to respond in Chinese (中文).` : '',
   );
   const userMessage = parts.join('\n');
 

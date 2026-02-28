@@ -25,7 +25,6 @@ export function compileWorkflow(
 ): TaskNodeConfig[] {
   const log = logger?.child('Compiler') ?? new Logger().child('Compiler');
 
-  const nodeMap = new Map(graph.nodes.map(n => [n.id, n]));
   const incomingEdges = buildIncomingEdges(graph.edges);
   const outgoingEdges = buildOutgoingEdges(graph.edges);
 
@@ -41,7 +40,8 @@ export function compileWorkflow(
       id: node.id,
       name: node.label,
       dependencies: deps,
-      execute: createExecuteFn(node, outgoingEdges, nodeMap, handlerContext, userInput),
+      timeoutMs: getNodeTimeout(node),
+      execute: createExecuteFn(node, outgoingEdges, handlerContext, userInput),
     };
   });
 
@@ -63,7 +63,6 @@ export function compileWorkflow(
 function createExecuteFn(
   node: WorkflowNode,
   outgoingEdges: Map<string, WorkflowEdge[]>,
-  nodeMap: Map<string, WorkflowNode>,
   ctx: NodeHandlerContext,
   userInput: string,
 ): (inputs: Record<string, any>) => Promise<any> {
@@ -111,4 +110,13 @@ function buildOutgoingEdges(edges: WorkflowEdge[]): Map<string, WorkflowEdge[]> 
 
 function isConditionResult(value: unknown): value is ConditionResult {
   return value != null && typeof value === 'object' && (value as ConditionResult).kind === 'condition';
+}
+
+const DEFAULT_TIMEOUT = parseInt(process.env.WORKFLOW_NODE_TIMEOUT_MS || '120000', 10);
+const AGENT_TIMEOUT = parseInt(process.env.WORKFLOW_AGENT_TIMEOUT_MS || '300000', 10);
+
+function getNodeTimeout(node: WorkflowNode): number {
+  if (node.type === 'agent') return AGENT_TIMEOUT;
+  if (node.type === 'start' || node.type === 'end') return 30_000;
+  return DEFAULT_TIMEOUT;
 }

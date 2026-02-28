@@ -91,7 +91,7 @@ export interface ConditionNodeConfig {
 
 export interface AggregateNodeConfig {
   /** 聚合策略 */
-  strategy: 'merge' | 'array' | 'first';
+  strategy: 'concat' | 'merge' | 'array' | 'first';
 }
 
 export interface EndNodeConfig {

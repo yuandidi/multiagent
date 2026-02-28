@@ -61,6 +61,8 @@ export function WorkflowPage() {
   const [graphVersion, setGraphVersion] = useState(0);
 
   const [generating, setGenerating] = useState(false);
+  const [runProgress, setRunProgress] = useState<{ completed: number; total: number; latest: string } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const [activeWorkflowId, setActiveWorkflowId] = useState<string | null>(null);
   const [activeWorkflowName, setActiveWorkflowName] = useState<string | null>(null);
@@ -180,21 +182,97 @@ export function WorkflowPage() {
     setSelectedNode(null);
   }, [editingAgent]);
 
+  const cancelRun = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setRunning(false);
+    setRunProgress(null);
+  }, []);
+
   const run = useCallback(async () => {
     const currentGraph = editingAgent ? outerGraph : (canvasApiRef.current?.getGraph() ?? outerGraph);
     if (!input.trim()) { setError('请输入内容'); return; }
 
+    const abortCtrl = new AbortController();
+    abortRef.current = abortCtrl;
+
     setRunning(true);
     setError(null);
     setResult(null);
+    setRunProgress(null);
+    canvasApiRef.current?.resetAllStatus();
+
+    const statusMap: Record<string, string> = { PENDING: 'pending', RUNNING: 'running', COMPLETED: 'completed', FAILED: 'failed', SKIPPED: 'skipped' };
+    let totalNodes = 0;
+    let completedNodes = 0;
 
     try {
-      const res = await post<WorkflowResult>('/api/workflow/run', { graph: currentGraph, input });
-      setResult(res);
+      const res = await fetch('/api/workflow/run-stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ graph: currentGraph, input }),
+        signal: abortCtrl.signal,
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: res.statusText }));
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+
+      const reader = res.body?.getReader();
+      if (!reader) throw new Error('No response body');
+
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        let currentEvent = '';
+        for (const line of lines) {
+          if (line.startsWith('event: ')) {
+            currentEvent = line.slice(7).trim();
+          } else if (line.startsWith('data: ')) {
+            const payload = line.slice(6);
+            try {
+              const data = JSON.parse(payload);
+              if (currentEvent === 'node_status') {
+                const mapped = statusMap[data.status] || 'idle';
+                canvasApiRef.current?.updateNodeStatus(data.nodeId, mapped as any);
+
+                if (data.status === 'PENDING') {
+                  totalNodes++;
+                  setRunProgress({ completed: completedNodes, total: totalNodes, latest: '' });
+                } else if (data.status === 'COMPLETED' || data.status === 'FAILED' || data.status === 'SKIPPED') {
+                  completedNodes++;
+                  setRunProgress({ completed: completedNodes, total: totalNodes, latest: data.nodeId });
+                }
+              } else if (currentEvent === 'done') {
+                setResult(data as WorkflowResult);
+              } else if (currentEvent === 'error') {
+                setError(data.error);
+              }
+            } catch {
+              // skip malformed
+            }
+          }
+        }
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if ((err as Error).name === 'AbortError') {
+        setError('执行已取消');
+      } else {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       setRunning(false);
+      setRunProgress(null);
+      abortRef.current = null;
     }
   }, [input, outerGraph, editingAgent]);
 
@@ -228,7 +306,7 @@ export function WorkflowPage() {
           />
         )}
         <NodePalette nodeTypes={currentTypes} />
-        <RunPanel input={input} onInputChange={setInput} onRun={run} running={running} />
+        <RunPanel input={input} onInputChange={setInput} onRun={run} onCancel={cancelRun} running={running} progress={runProgress} />
       </div>
 
       {/* Canvas */}
@@ -283,9 +361,12 @@ function Breadcrumb({ isInner, agentName, onBack }: { isInner: boolean; agentNam
   );
 }
 
-function RunPanel({ input, onInputChange, onRun, running }: {
-  input: string; onInputChange: (v: string) => void; onRun: () => void; running: boolean;
+function RunPanel({ input, onInputChange, onRun, onCancel, running, progress }: {
+  input: string; onInputChange: (v: string) => void; onRun: () => void; onCancel: () => void;
+  running: boolean; progress: { completed: number; total: number; latest: string } | null;
 }) {
+  const pct = progress && progress.total > 0 ? Math.round((progress.completed / progress.total) * 100) : 0;
+
   return (
     <div className="mt-auto p-3 border-t border-border">
       <div className="text-[10px] text-text-dim mb-1">Input</div>
@@ -293,15 +374,42 @@ function RunPanel({ input, onInputChange, onRun, running }: {
         value={input}
         onChange={e => onInputChange(e.target.value)}
         rows={3}
-        className="w-full bg-bg border border-border rounded px-2 py-1.5 text-[11px] text-text resize-none focus:outline-none focus:border-accent"
-      />
-      <button
-        onClick={onRun}
         disabled={running}
-        className="mt-2 w-full py-1.5 rounded-md text-[12px] font-semibold bg-accent text-white hover:bg-accent/90 disabled:opacity-50 cursor-pointer transition-colors"
-      >
-        {running ? 'Running...' : 'Run Workflow'}
-      </button>
+        className="w-full bg-bg border border-border rounded px-2 py-1.5 text-[11px] text-text resize-none focus:outline-none focus:border-accent disabled:opacity-50"
+      />
+      {running && progress ? (
+        <div className="mt-2">
+          <div className="flex items-center justify-between text-[10px] text-text-dim mb-1">
+            <span>{progress.completed}/{progress.total} nodes</span>
+            <span>{pct}%</span>
+          </div>
+          <div className="w-full h-1.5 bg-bg rounded-full overflow-hidden">
+            <div
+              className="h-full bg-accent rounded-full transition-all duration-500 ease-out"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+          {progress.latest && (
+            <div className="text-[9px] text-text-dim mt-1 truncate">
+              {progress.completed < progress.total ? 'Running' : 'Done'}: {progress.latest}
+            </div>
+          )}
+          <button
+            onClick={onCancel}
+            className="mt-2 w-full py-1.5 rounded-md text-[12px] font-semibold bg-red-500/20 text-red-400 border border-red-500/30 hover:bg-red-500/30 cursor-pointer transition-colors"
+          >
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <button
+          onClick={onRun}
+          disabled={running}
+          className="mt-2 w-full py-1.5 rounded-md text-[12px] font-semibold bg-accent text-white hover:bg-accent/90 disabled:opacity-50 cursor-pointer transition-colors"
+        >
+          {running ? 'Starting...' : 'Run Workflow'}
+        </button>
+      )}
     </div>
   );
 }

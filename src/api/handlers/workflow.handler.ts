@@ -1,8 +1,8 @@
 import { RouteContext, json } from '../router';
-import { ModelProvider, WorkflowGraph } from '../../types';
+import { ModelProvider, WorkflowGraph, TaskStatus } from '../../types';
 import { WorkflowService } from '../../workflow/workflow.service';
 import { generateWorkflow, generateAgentsOnly, generateInnerForAgent } from '../../workflow/workflow-planner';
-import { appService, savedWorkflowService } from '../../platform';
+import { appService } from '../../platform';
 import { Logger } from '../../observability/logger';
 
 interface WorkflowHandlerDeps {
@@ -11,6 +11,12 @@ interface WorkflowHandlerDeps {
   logger: Logger;
 }
 
+/**
+ * 工作流 Handler — 执行与 AI 生成
+ *
+ * 职责：工作流的运行（同步/SSE）和 AI 自动编排
+ * 独立保存的 CRUD 拆分至 saved-workflow.handler.ts
+ */
 export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
   const log = deps.logger.child('WorkflowAPI');
 
@@ -18,8 +24,6 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
     /**
      * POST /api/workflow/run
      * body: { graph: WorkflowGraph, input: string }
-     *
-     * 直接执行一个工作流 JSON（调试用）
      */
     async run({ body, res }: RouteContext): Promise<void> {
       const { graph, input } = body || {};
@@ -31,6 +35,7 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
 
       try {
         const result = await deps.workflowService.execute(graph as WorkflowGraph, { input });
+        log.info('Workflow run completed', { success: result.success, durationMs: result.totalDurationMs });
         json(res, result);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -40,10 +45,61 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
     },
 
     /**
+     * POST /api/workflow/run-stream
+     * body: { graph: WorkflowGraph, input: string }
+     *
+     * SSE 流式执行：实时推送节点状态变更
+     */
+    async runStream({ body, res }: RouteContext): Promise<void> {
+      const { graph, input } = body || {};
+      if (!graph?.nodes || !input) {
+        return json(res, { error: 'graph and input are required' }, 400);
+      }
+
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+      });
+
+      const send = (event: string, data: unknown) => {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      };
+
+      for (const node of graph.nodes) {
+        send('node_status', { nodeId: node.id, status: 'PENDING' });
+      }
+
+      log.info('Workflow SSE run started', { nodeCount: graph.nodes?.length });
+
+      try {
+        const result = await deps.workflowService.execute(
+          graph as WorkflowGraph,
+          { input },
+          {
+            onNodeStatusChange: (nodeId, status, nodeResult, error) => {
+              const output = status === TaskStatus.COMPLETED
+                ? (typeof nodeResult === 'string' ? nodeResult.slice(0, 200) : undefined)
+                : undefined;
+              send('node_status', { nodeId, status, output, error });
+            },
+          },
+        );
+
+        log.info('Workflow SSE run completed', { success: result.success, durationMs: result.totalDurationMs });
+        send('done', result);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        log.error('Workflow SSE execution failed', { error: msg });
+        send('error', { error: msg });
+      } finally {
+        res.end();
+      }
+    },
+
+    /**
      * POST /api/apps/:appId/workflow/run
      * body: { input: string }
-     *
-     * 执行 App 关联的工作流
      */
     async runAppWorkflow({ params, body, res }: RouteContext): Promise<void> {
       const { appId } = params;
@@ -54,17 +110,9 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
       }
 
       const app = await appService.findById(appId);
-      if (!app) {
-        return json(res, { error: 'App not found' }, 404);
-      }
-
-      if (app.type !== 'WORKFLOW') {
-        return json(res, { error: 'App is not a workflow type' }, 400);
-      }
-
-      if (!app.workflowGraph) {
-        return json(res, { error: 'App has no workflow configured' }, 400);
-      }
+      if (!app) return json(res, { error: 'App not found' }, 404);
+      if (app.type !== 'WORKFLOW') return json(res, { error: 'App is not a workflow type' }, 400);
+      if (!app.workflowGraph) return json(res, { error: 'App has no workflow configured' }, 400);
 
       let graph: WorkflowGraph;
       try {
@@ -78,6 +126,7 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
 
       try {
         const result = await deps.workflowService.execute(graph, { input });
+        log.info('App workflow execution completed', { appId, success: result.success, durationMs: result.totalDurationMs });
         json(res, result);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -86,32 +135,19 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
       }
     },
 
-    /**
-     * PUT /api/apps/:appId/workflow
-     * body: WorkflowGraph
-     *
-     * 保存工作流到 App
-     */
+    /** PUT /api/apps/:appId/workflow */
     async saveWorkflow({ params, body, res }: RouteContext): Promise<void> {
       const { appId } = params;
-
       if (!body?.nodes) {
         return json(res, { error: 'Workflow graph (nodes) is required' }, 400);
       }
 
-      const app = await appService.update(appId, {
-        workflowGraph: JSON.stringify(body),
-      });
-
-      log.info('Workflow saved', { appId, nodeCount: body.nodes?.length, edgeCount: body.edges?.length });
+      await appService.update(appId, { workflowGraph: JSON.stringify(body) });
+      log.info('App workflow saved', { appId, nodeCount: body.nodes?.length, edgeCount: body.edges?.length });
       json(res, { ok: true, workflowGraph: body });
     },
 
-    /**
-     * GET /api/apps/:appId/workflow
-     *
-     * 获取 App 的工作流
-     */
+    /** GET /api/apps/:appId/workflow */
     async getWorkflow({ params, res }: RouteContext): Promise<void> {
       const { appId } = params;
       const app = await appService.findById(appId);
@@ -121,33 +157,25 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
       }
 
       const graph = app.workflowGraph ? JSON.parse(app.workflowGraph) : null;
-      log.debug('Workflow fetched', { appId, hasGraph: !!graph });
+      log.debug('App workflow fetched', { appId, hasGraph: !!graph });
       json(res, { graph });
     },
 
-    /**
-     * POST /api/workflow/generate
-     * body: { task: string, autoRun?: boolean }
-     *
-     * AI 自动编排：根据任务描述生成完整 WorkflowGraph
-     */
+    // ─── AI Generation ───
+
+    /** POST /api/workflow/generate — 完整生成（Agent 拓扑 + 内部工作流） */
     async generate({ body, res }: RouteContext): Promise<void> {
       const { task, autoRun } = body || {};
       if (!task || typeof task !== 'string') {
         return json(res, { error: 'task (string) is required' }, 400);
       }
 
-      log.info('Workflow generation requested', { taskLength: task.length, autoRun: !!autoRun });
+      log.info('Full workflow generation requested', { taskLength: task.length, autoRun: !!autoRun });
       const start = Date.now();
 
       try {
         const graph = await generateWorkflow(task, { model: deps.model, logger: deps.logger });
-
-        log.info('Workflow generated', {
-          nodeCount: graph.nodes.length,
-          edgeCount: graph.edges.length,
-          durationMs: Date.now() - start,
-        });
+        log.info('Full workflow generated', { nodeCount: graph.nodes.length, edgeCount: graph.edges.length, durationMs: Date.now() - start });
 
         if (autoRun) {
           log.info('Auto-running generated workflow');
@@ -158,17 +186,12 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
         json(res, { graph });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        log.error('Workflow generation failed', { error: msg, durationMs: Date.now() - start });
+        log.error('Full workflow generation failed', { error: msg, durationMs: Date.now() - start });
         json(res, { error: msg }, 500);
       }
     },
 
-    /**
-     * POST /api/workflow/generate-agents
-     * body: { task: string }
-     *
-     * 仅生成外层 Agent 拓扑（不含内部工作流）
-     */
+    /** POST /api/workflow/generate-agents — 仅生成外层 Agent 拓扑 */
     async generateAgents({ body, res }: RouteContext): Promise<void> {
       const { task } = body || {};
       if (!task || typeof task !== 'string') {
@@ -180,11 +203,7 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
 
       try {
         const graph = await generateAgentsOnly(task, { model: deps.model, logger: deps.logger });
-        log.info('Agent topology generated', {
-          nodeCount: graph.nodes.length,
-          edgeCount: graph.edges.length,
-          durationMs: Date.now() - start,
-        });
+        log.info('Agent topology generated', { nodeCount: graph.nodes.length, edgeCount: graph.edges.length, durationMs: Date.now() - start });
         json(res, { graph });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -193,12 +212,7 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
       }
     },
 
-    /**
-     * POST /api/workflow/generate-inner
-     * body: { agentName: string, role: string, systemPrompt: string, taskContext: string }
-     *
-     * 为单个 Agent 生成内部工作流
-     */
+    /** POST /api/workflow/generate-inner — 为单个 Agent 生成内部工作流 */
     async generateInner({ body, res }: RouteContext): Promise<void> {
       const { agentName, role, systemPrompt, taskContext } = body || {};
       if (!agentName || !role || !systemPrompt) {
@@ -214,67 +228,13 @@ export function createWorkflowHandlers(deps: WorkflowHandlerDeps) {
           taskContext || '',
           { model: deps.model, logger: deps.logger },
         );
-        log.info('Inner workflow generated', {
-          agentName,
-          nodeCount: graph.nodes.length,
-          edgeCount: graph.edges.length,
-          durationMs: Date.now() - start,
-        });
+        log.info('Inner workflow generated', { agentName, nodeCount: graph.nodes.length, edgeCount: graph.edges.length, durationMs: Date.now() - start });
         json(res, { graph });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         log.error('Inner workflow generation failed', { agentName, error: msg, durationMs: Date.now() - start });
         json(res, { error: msg }, 500);
       }
-    },
-
-    // ─── Saved Workflows CRUD ───
-
-    /**
-     * POST /api/workflows
-     * body: { name: string, description?: string, graph: WorkflowGraph }
-     */
-    async saveWorkflowStandalone({ body, res }: RouteContext): Promise<void> {
-      const { name, description, graph } = body || {};
-      if (!name || !graph?.nodes) {
-        return json(res, { error: 'name and graph are required' }, 400);
-      }
-      const saved = await savedWorkflowService.save({
-        name,
-        description,
-        graph: JSON.stringify(graph),
-      });
-      log.info('Workflow saved', { id: saved.id, name });
-      json(res, saved, 201);
-    },
-
-    /** GET /api/workflows */
-    async listWorkflows({ res }: RouteContext): Promise<void> {
-      const list = await savedWorkflowService.list();
-      json(res, list);
-    },
-
-    /** GET /api/workflows/:id */
-    async getWorkflowById({ params, res }: RouteContext): Promise<void> {
-      const wf = await savedWorkflowService.findById(params.id);
-      if (!wf) return json(res, { error: 'Workflow not found' }, 404);
-      json(res, { ...wf, graph: JSON.parse(wf.graph) });
-    },
-
-    /** PUT /api/workflows/:id */
-    async updateWorkflow({ params, body, res }: RouteContext): Promise<void> {
-      const data: Record<string, unknown> = {};
-      if (body?.name) data.name = body.name;
-      if (body?.description !== undefined) data.description = body.description;
-      if (body?.graph?.nodes) data.graph = JSON.stringify(body.graph);
-      const updated = await savedWorkflowService.update(params.id, data as any);
-      json(res, updated);
-    },
-
-    /** DELETE /api/workflows/:id */
-    async deleteWorkflow({ params, res }: RouteContext): Promise<void> {
-      await savedWorkflowService.delete(params.id);
-      json(res, { ok: true });
     },
   };
 }

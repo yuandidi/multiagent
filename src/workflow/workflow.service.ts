@@ -8,8 +8,9 @@ import {
   NodeHandlerContext,
 } from '../types';
 import { compileWorkflow } from './compiler';
-import { executeDAG } from '../dag/dag-executor';
+import { executeDAG, type DAGExecutorOptions } from '../dag/dag-executor';
 import { Logger } from '../observability/logger';
+import { setTemplateLogger } from './template';
 
 interface WorkflowServiceDeps {
   model: ModelProvider;
@@ -24,11 +25,13 @@ interface WorkflowServiceDeps {
  */
 export function createWorkflowService(deps: WorkflowServiceDeps) {
   const log = deps.logger.child('Workflow');
+  setTemplateLogger(log);
 
   return {
     async execute(
       graph: WorkflowGraph,
       input: WorkflowExecutionInput,
+      dagOptions?: DAGExecutorOptions,
     ): Promise<WorkflowExecutionResult> {
       const start = Date.now();
 
@@ -56,7 +59,7 @@ export function createWorkflowService(deps: WorkflowServiceDeps) {
 
       let dagResult;
       try {
-        dagResult = await executeDAG(taskNodes, deps.logger);
+        dagResult = await executeDAG(taskNodes, deps.logger, dagOptions);
       } catch (err) {
         log.error('Workflow DAG execution failed', {
           error: err instanceof Error ? err.message : String(err),

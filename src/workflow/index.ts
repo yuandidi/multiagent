@@ -1,5 +1,5 @@
 export { compileWorkflow } from './compiler';
-export { renderTemplate, flattenInputs } from './template';
+export { renderTemplate, flattenInputs, setTemplateLogger } from './template';
 export { registerNodeHandler, getNodeHandler } from './node-registry';
 export { createWorkflowService } from './workflow.service';
 export type { WorkflowService } from './workflow.service';

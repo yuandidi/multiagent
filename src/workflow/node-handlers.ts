@@ -12,6 +12,7 @@ import {
   AggregateNodeConfig,
   EndNodeConfig,
   AgentNodeConfig,
+  StartNodeConfig,
   ConditionResult,
 } from '../types';
 import { compileWorkflow } from './compiler';
@@ -23,8 +24,10 @@ import { registerNodeHandler } from './node-registry';
 
 registerNodeHandler('start', async (node, inputs, ctx) => {
   const value = inputs.__workflow_input ?? '';
-  ctx.logger.debug('Start node', { nodeId: node.id, inputLength: typeof value === 'string' ? value.length : 0 });
-  return value;
+  const config = node.config as StartNodeConfig;
+  const varName = config.variableName || 'input';
+  ctx.logger.debug('Start node', { nodeId: node.id, variableName: varName, inputLength: typeof value === 'string' ? value.length : 0 });
+  return { [varName]: value };
 });
 
 // ─── LLM 节点 ───
@@ -193,6 +196,8 @@ registerNodeHandler('aggregate', async (node, inputs, ctx) => {
   });
 
   switch (config.strategy) {
+    case 'concat':
+      return values.map(v => typeof v === 'string' ? v : JSON.stringify(v)).join('\n\n');
     case 'merge':
       return Object.assign({}, ...values.map(v => (typeof v === 'object' ? v : { value: v })));
     case 'array':
@@ -200,7 +205,7 @@ registerNodeHandler('aggregate', async (node, inputs, ctx) => {
     case 'first':
       return values[0];
     default:
-      return values;
+      return values.map(v => typeof v === 'string' ? v : JSON.stringify(v)).join('\n\n');
   }
 });
 

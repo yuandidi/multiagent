@@ -1,4 +1,4 @@
-import { TaskNodeConfig, DAGExecutionResult } from '../types';
+import { TaskNodeConfig, TaskStatus, DAGExecutionResult } from '../types';
 import { sortTopology } from './topology-sorter';
 import { DAGContext } from './dag-context';
 import { runTask } from './task-runner';
@@ -14,7 +14,11 @@ const defaultLogger = new Logger();
  *   2. 逐层遍历，检查依赖，调度 runTask 执行
  *   3. 收集结果
  */
-export async function executeDAG(nodes: TaskNodeConfig[], logger?: Logger): Promise<DAGExecutionResult> {
+export interface DAGExecutorOptions {
+  onNodeStatusChange?: (nodeId: string, status: TaskStatus, result?: unknown, error?: string) => void;
+}
+
+export async function executeDAG(nodes: TaskNodeConfig[], logger?: Logger, options?: DAGExecutorOptions): Promise<DAGExecutionResult> {
   const log = (logger ?? defaultLogger).child('DAG');
   const startTime = Date.now();
 
@@ -32,11 +36,12 @@ export async function executeDAG(nodes: TaskNodeConfig[], logger?: Logger): Prom
 
     skipped.forEach(id => {
       context.markSkipped(id);
+      options?.onNodeStatusChange?.(id, TaskStatus.SKIPPED);
       log.warn(`Node skipped`, { nodeId: id, reason: 'upstream not met' });
     });
 
     await Promise.allSettled(
-      executable.map(id => executeNode(id, context, log))
+      executable.map(id => executeNode(id, context, log, options))
     );
   }
 
@@ -64,20 +69,22 @@ function classifyNodes(layer: string[], context: DAGContext): { executable: stri
   return { executable, skipped };
 }
 
-async function executeNode(nodeId: string, context: DAGContext, log: Logger): Promise<void> {
+async function executeNode(nodeId: string, context: DAGContext, log: Logger, options?: DAGExecutorOptions): Promise<void> {
   const state = context.getState(nodeId);
   context.markRunning(nodeId);
+  options?.onNodeStatusChange?.(nodeId, TaskStatus.RUNNING);
 
   const result = await runTask(state.config, context, log);
 
   if (result.success) {
     context.markCompleted(nodeId, result.result);
+    options?.onNodeStatusChange?.(nodeId, TaskStatus.COMPLETED, result.result);
 
-    // 支持条件分支：节点可通过 skipTargets 声明应跳过的下游节点
     const skipTargets = extractSkipTargets(result.result);
     if (skipTargets.length > 0) {
       for (const targetId of skipTargets) {
         context.markSkipped(targetId);
+        options?.onNodeStatusChange?.(targetId, TaskStatus.SKIPPED);
         log.info('Node skip (condition branch)', { nodeId: targetId, decidedBy: nodeId });
       }
     }
@@ -89,6 +96,7 @@ async function executeNode(nodeId: string, context: DAGContext, log: Logger): Pr
     });
   } else {
     context.markFailed(nodeId, result.error || '未知错误', result.attempts);
+    options?.onNodeStatusChange?.(nodeId, TaskStatus.FAILED, undefined, result.error);
     log.error('Node failed', {
       nodeId,
       error: result.error,

@@ -13,7 +13,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import { WorkflowNodeComponent } from './WorkflowNode';
 import { getDefaultConfig } from './graph-utils';
-import type { NodeTypeInfo, WorkflowNodeData, WorkflowGraph } from './types';
+import type { NodeTypeInfo, WorkflowNodeData, WorkflowGraph, RunStatus } from './types';
 
 const NODE_TYPES = { workflow: WorkflowNodeComponent };
 
@@ -28,6 +28,8 @@ interface Props {
 
 export interface CanvasApi {
   updateNodeConfig: (nodeId: string, config: Record<string, unknown>) => void;
+  updateNodeStatus: (nodeId: string, status: RunStatus) => void;
+  resetAllStatus: () => void;
   getGraph: () => WorkflowGraph;
 }
 
@@ -44,13 +46,15 @@ export function WorkflowCanvas({
   const [edges, setEdges, onEdgesChange] = useEdgesState(defaultEdges);
   const apiRef = useRef<CanvasApi | null>(null);
 
+  const d = (n: Node) => n.data as unknown as WorkflowNodeData;
+
   const toGraph = useCallback((ns: Node[], es: Edge[]): WorkflowGraph => ({
     nodes: ns.map(n => ({
       id: n.id,
-      type: (n.data as WorkflowNodeData).nodeType,
+      type: d(n).nodeType,
       position: n.position,
-      label: (n.data as WorkflowNodeData).label,
-      config: (n.data as WorkflowNodeData).config,
+      label: d(n).label,
+      config: d(n).config,
     })),
     edges: es.map(e => ({
       id: e.id,
@@ -63,32 +67,45 @@ export function WorkflowCanvas({
   const updateNodeConfig = useCallback((nodeId: string, config: Record<string, unknown>) => {
     setNodes(nds => nds.map(n => {
       if (n.id !== nodeId) return n;
-      const d = n.data as WorkflowNodeData;
-      const label = (config.agentName as string) || d.label;
-      return { ...n, data: { ...d, config, label } };
+      const nd = d(n);
+      const label = (config.agentName as string) || nd.label;
+      return { ...n, data: { ...nd, config, label } };
+    }));
+  }, [setNodes]);
+
+  const updateNodeStatus = useCallback((nodeId: string, status: RunStatus) => {
+    setNodes(nds => nds.map(n => {
+      if (n.id !== nodeId) return n;
+      return { ...n, data: { ...d(n), runStatus: status } };
+    }));
+  }, [setNodes]);
+
+  const resetAllStatus = useCallback(() => {
+    setNodes(nds => nds.map(n => {
+      const nd = d(n);
+      if (!nd.runStatus || nd.runStatus === 'idle') return n;
+      return { ...n, data: { ...nd, runStatus: 'idle' as RunStatus } };
     }));
   }, [setNodes]);
 
   const getGraph = useCallback(() => toGraph(nodes, edges), [nodes, edges, toGraph]);
 
   useEffect(() => {
-    const api: CanvasApi = { updateNodeConfig, getGraph };
+    const api: CanvasApi = { updateNodeConfig, updateNodeStatus, resetAllStatus, getGraph };
     apiRef.current = api;
     onReady?.(api);
-  }, [updateNodeConfig, getGraph, onReady]);
+  }, [updateNodeConfig, updateNodeStatus, resetAllStatus, getGraph, onReady]);
 
   const onConnect = useCallback((conn: Connection) => {
     setEdges(eds => addEdge({ ...conn, id: `e_${Date.now()}`, style: { stroke: '#555' }, animated: true }, eds));
   }, [setEdges]);
 
   const onNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
-    onSelectNode?.(node.id, node.data as WorkflowNodeData);
+    onSelectNode?.(node.id, d(node));
   }, [onSelectNode]);
 
   const onNodeDoubleClick = useCallback((_: React.MouseEvent, node: Node) => {
-    if ((node.data as WorkflowNodeData).nodeType === 'agent') {
-      onDoubleClickAgent?.(node.id);
-    }
+    if (d(node).nodeType === 'agent') onDoubleClickAgent?.(node.id);
   }, [onDoubleClickAgent]);
 
   const onPaneClick = useCallback(() => onSelectNode?.(null, null), [onSelectNode]);

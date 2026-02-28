@@ -16,6 +16,8 @@ import { createConversationHandlers } from './handlers/conversation.handler';
 import { createPlatformChatHandlers } from './handlers/platform-chat.handler';
 import { createKnowledgeHandlers } from './handlers/knowledge.handler';
 import { createWorkflowHandlers } from './handlers/workflow.handler';
+import { createSavedWorkflowHandlers } from './handlers/saved-workflow.handler';
+
 export function createApp(options?: ContainerOptions) {
   const container = createContainer(options);
   const router = new Router();
@@ -50,6 +52,7 @@ export function createApp(options?: ContainerOptions) {
     knowledgeService: container.knowledgeService,
     logger: container.logger,
   });
+  const savedWorkflow = createSavedWorkflowHandlers({ logger: container.logger });
   // ========== Agent Runtime API（需要 API Key 认证）==========
   router.get('/api/health', health.check);
   router.post('/api/agent/run', agent.run);
@@ -98,6 +101,7 @@ export function createApp(options?: ContainerOptions) {
 
   // 工作流
   router.post('/api/workflow/run', workflow.run, { skipMiddleware: true });
+  router.post('/api/workflow/run-stream', workflow.runStream, { skipMiddleware: true });
   router.post('/api/workflow/generate', workflow.generate, { skipMiddleware: true });
   router.post('/api/workflow/generate-agents', workflow.generateAgents, { skipMiddleware: true });
   router.post('/api/workflow/generate-inner', workflow.generateInner, { skipMiddleware: true });
@@ -106,11 +110,11 @@ export function createApp(options?: ContainerOptions) {
   router.get('/api/apps/:appId/workflow', workflow.getWorkflow, { skipMiddleware: true });
 
   // 独立保存的工作流
-  router.post('/api/workflows', workflow.saveWorkflowStandalone, { skipMiddleware: true });
-  router.get('/api/workflows', workflow.listWorkflows, { skipMiddleware: true });
-  router.get('/api/workflows/:id', workflow.getWorkflowById, { skipMiddleware: true });
-  router.put('/api/workflows/:id', workflow.updateWorkflow, { skipMiddleware: true });
-  router.delete('/api/workflows/:id', workflow.deleteWorkflow, { skipMiddleware: true });
+  router.post('/api/workflows', savedWorkflow.save, { skipMiddleware: true });
+  router.get('/api/workflows', savedWorkflow.list, { skipMiddleware: true });
+  router.get('/api/workflows/:id', savedWorkflow.get, { skipMiddleware: true });
+  router.put('/api/workflows/:id', savedWorkflow.update, { skipMiddleware: true });
+  router.delete('/api/workflows/:id', savedWorkflow.remove, { skipMiddleware: true });
 
   // 平台对话（核心闭环 — App 驱动的流式聊天）
   router.post('/api/apps/:appId/chat', platformChat.chat, { skipMiddleware: true });

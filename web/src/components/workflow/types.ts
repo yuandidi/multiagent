@@ -26,12 +26,15 @@ export interface NodeTypeInfo {
   category: 'flow' | 'process' | 'agent';
 }
 
+export type RunStatus = 'idle' | 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
+
 export interface WorkflowNodeData {
   label: string;
   nodeType: NodeType;
   config: Record<string, unknown>;
   color: string;
   icon: string;
+  runStatus?: RunStatus;
 }
 
 export interface WorkflowGraph {
